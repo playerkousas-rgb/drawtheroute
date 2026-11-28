@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DrawTheRoute 遠足助手 v3.18 — Gemini Canvas</title>
+<title>DrawTheRoute 遠足助手 v3.19 — Gemini Canvas</title>
 <!--
   DrawTheRoute 遠足助手（Phase 3.3 · 成員畫面 · 表格優先）
   ★ 貼入 Google Gemini Canvas 使用。
@@ -104,7 +104,7 @@
 <header>
   <span class="logo">🥾</span>
   <div>
-    <h1>DrawTheRoute 遠足助手 <span class="ver">v3.18</span></h1>
+    <h1>DrawTheRoute 遠足助手 <span class="ver">v3.19</span></h1>
     <div class="sub">填表格（可留空由 AI 補位／自由發揮），真實地圖即刻畫出路線</div>
   </div>
   <div class="spacer"></div>
@@ -699,11 +699,13 @@ const PLAN_PRINCIPLES='【遠足策劃原則・你係領隊】呢個係遠足／
 +'1. 骨架先行：先諗「起點→每日營地→終點」一條連貫、地理順序合理嘅山徑路線，再補畫路 CP；唔好逐點亂砌。\n'
 +'2. 起終點交通可達：起點／終點必須係人搭車／船到嘅徑口、碼頭、巴士／小巴站、村、車站旁徑口；嚴禁山頂／三角網測站做起終點（嗰啲只可以做中途 CP，行上去行落嚟）。\n'
 +'3. 全程山徑：每段主體必須係行山徑；唔好計劃沿行車路／馬路走嘅段（例如兩個車站之間沿馬路）。CP 揀山徑網絡上嘅點（徑口、標距柱、路口、山坳、山峰），唔好揀淨係車路到嘅點。\n'
-+'4. 每日負重合理：露營負重每日距離／爬升要適中、唔好一日行到爆；按用戶目標同日數調整；營地放喺當日段末端。\n'
++'4. 營地錨定每日：第 i 日結束喺第 i 個營地，最後一日結束喺終點。先計／估相鄰營地之間嘅自然山徑距離；若兩個營地好近（<5km），中間嗰日要做一個環線／日遊（由營地出發行一圈返另一個營地，去程回程唔同徑），唔好得幾 km 就算一日。\n'
++'4b. 只守用戶明確設嘅約束：用戶冇設爬升上限／配速，就唔好自己加、唔好為咗「減爬升」而改路或移除點；爬升只係報告數字。距離目標先係硬目標，用山徑 CP／環線湊夠，唔好靠行車路或把起點搬去馬路樞紐。\n'
 +'5. 營地合法：過夜只可以用 AFCD 官方營地，唔好虛構營地。\n'
 +'6. 一次過諗好：第一輪就要出可行、貼路、合理嘅計劃，唔好留一堆爛段等後面慢慢改。\n'
 +'7. 分工：你負責策劃（先將要求嘅點全部 point 出嚟→睇點連貫達標→加入用戶要求），最後交 DrawTheRoute 引擎精確計算／微調；你嘅距離／爬升只係預算，真實數字以引擎為準。\n'
-+'8. 唔好虛構：山峰未必係三角網測站，唔好作測站編號（例如「77 雞公山」並不存在）；唔肯定就用山名＋真實座標，或只用確實存在嘅編號／名。已知徑口／營地（如水浪窩）優先用官方名，唔好自俾座標。\n';
++'8. 唔好虛構：山峰未必係三角網測站，唔好作測站編號（例如「77 雞公山」並不存在）；唔肯定就用山名＋真實座標，或只用確實存在嘅編號／名。已知徑口／營地（如水浪窩）優先用官方名，唔好自俾座標。\n'
++'9. 報告必須同輸出一致：report 描述嘅點／日數／起終點必須同你輸出嘅 JSON 完全相同；唔好報告一套、輸出另一套。真實距離／爬升以 DTR 引擎為準。\n';
 const BASE_RULES='你係遠足路線調整助手。第一輪計劃已由用戶表格生成，你只負責按真實距離加減「畫路中途點 CP」。只輸出 JSON，唔好有其他文字。\n'+PLACE_RULES+'\n- 每次最多新增 2 個畫路 CP（role="cp"，用山峰／山坳／路口／海邊點，官方測站／標距柱或網上座標皆可；唔好用營地），要揀地理上順路嘅；太長就移除畫路 CP。';
 /* 生成用：用戶留空起終點（或全部留空）→ AI 按已填資料補位／自由發揮 */
 const GEN_RULES='你係資深遠足導師／領隊，策劃切實可行、合理嘅遠足／遠足營路線。按用戶填咗嘅資料生成完整路線計劃；留空嘅欄位由你按用戶其他資料合理揀選。只輸出 JSON，唔好有其他文字。\n'+PLAN_PRINCIPLES+PLACE_RULES+'\n- 用戶已填嘅起點／終點／營地／目標公里必須尊重；留空嘅由你。全部留空就自由發揮揀一條合理路線（畫路 CP 用山峰／山坳／路口／海邊點，官方測站／標距柱或網上座標皆可，唔好塞晒所有營地，唔好虛構座標；起終點冇預設，唔好預設北潭涌，按用戶資料自由揀全港合適起終點）。';
@@ -1022,6 +1024,8 @@ function renderResult(r){
     +'<div class="stat"><div class="v">'+r.total.descentM+'</div><div class="l">下降 m</div></div>'
     +'<div class="stat"><div class="v">'+fmtMin(r.total.estimatedMovingMinutes)+'</div><div class="l">估算行進時間</div></div>'
     +'</div>';
+  const days=r.days||[];
+  if(days.length){ h+='<table style="margin:8px 0"><tr><th>日</th><th>距離 km</th><th>爬升 m</th><th>下降 m</th><th>估算時間</th></tr>'+days.map(d=>'<tr><td>第'+d.day+'日</td><td>'+(d.distanceM/1000).toFixed(2)+'</td><td>'+d.ascentM+'</td><td>'+d.descentM+'</td><td>'+fmtMin(d.estimatedMovingMinutes)+'</td></tr>').join('')+'</table><div class="muted">↑ DTR 真實每日數字（對照 AI 報告；報告只係佢嘅預算／意圖，唔係事實）。</div>'; }
   if(r.days&&r.days.length){
     h+='<table><tr><th>日</th><th>距離</th><th>爬升</th><th>時間</th></tr>';
     r.days.forEach(d=>{ h+='<tr><td>第 '+d.day+' 日</td><td>'+(d.distanceM/1000).toFixed(2)+' km</td><td>'+d.ascentM+' m</td><td>'+fmtMin(d.estimatedMovingMinutes)+'</td></tr>'; });
