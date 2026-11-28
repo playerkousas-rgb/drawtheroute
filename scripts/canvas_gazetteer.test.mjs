@@ -316,7 +316,7 @@ test('Phase 3.11：版號可見＋導師 persona＋起終點交通可達＋繞�
   assert.ok(t, 'title 要有版號');
   assert.ok(b, 'header 要有版號 badge');
   assert.equal(t[1], b[1], 'title 同 badge 版號要一致');
-  assert.equal(t[1], '3.19', '而家係 v3.19');
+  assert.equal(t[1], '3.20', '而家係 v3.20');
   // 導師 persona
   assert.ok(html.includes('資深遠足導師／領隊'), 'GEN 要以資深遠足導師／領隊身份策劃');
   assert.ok(html.includes('切實可行'), '要強調切實可行');
@@ -332,7 +332,7 @@ test('Phase 3.11：版號可見＋導師 persona＋起終點交通可達＋繞�
   assert.ok(!html.includes('手動改 CP 做環線'), 'cap 警告唔再講環線');
   // 有效性約束保留
   assert.ok(html.includes('唔好原路來回／掘頭 spur'), 'no-backtrack／no-spur 保留');
-  assert.ok(html.includes('請改行唔同山徑嘅路徑'), 'backtrack 修理指示保留（唔同山徑，唔係迫環線）');
+  assert.ok(html.includes('加一個回程 CP 行另一條山徑閉合環線'), 'backtrack 修理＝保留景點＋回程 CP 閉合環線（3.20；唔係迫全環線）');
 });
 
 test('Phase 3.12：blacklist 被移除點（嚴禁加返）＋跨海安全移除唔设 cap＋reset 語義', () => {
@@ -512,7 +512,7 @@ test('Phase 3.16：AI 策劃報告＋anti-虛構測站＋水浪窩官方優先�
   assert.ok(html.includes('唔好作測站編號'), 'anti-虛構測站編號');
   assert.ok(html.includes('77 雞公山」並不存在'), '舉例 77 雞公山不存在');
   assert.ok(html.includes('最後交 DrawTheRoute 引擎精確計算'), '分工原則：AI 策劃→DTR 計算');
-  assert.ok(html.includes("p.name.replace(/營地$/,'')===l"), 'findPlaceExact 要去營地精確匹配（水浪窩官方優先）');
+  assert.ok(html.includes("const pb=p.name.replace(/營地$/,'')"), 'findPlaceExact 要去營地精確匹配（水浪窩官方優先；3.20 正規化版）');
 });
 
 test('Phase 3.16 水浪窩官方優先：AI 俾錯座標都用官方營地座標（唔再 mark 錯）', () => {
@@ -570,4 +570,40 @@ test('Phase 3.19：只守用戶約束（唔自己加爬升上限）＋營地錨�
   assert.ok(html.includes('報告必須同輸出一致'), '報告要同 JSON 一致');
   assert.ok(html.includes('DTR 真實每日數字'), '結果要有真實每日摘要對照報告');
   assert.ok(!html.includes('每日負重合理：露營負重每日距離／爬升要適中'), '舊自加爬升原則已刪');
+});
+
+test('Phase 3.20 名稱正規化：水浪窩巴士站（企嶺下）／海下灣（海下村）／嶂上（許林士多）→ 官方座標（唔再信 AI 估）', () => {
+  const g = html.match(/const GAZETTEER = (\[[\s\S]*?\]);/)[1];
+  const src = html.slice(html.indexOf('function normPlaceLabel'), html.indexOf('/* ═══════════════ Phase 3.14'));
+  const fn = new Function('const GAZETTEER=' + g + ';' + src + ';return {findPlaceExact,normPlaceLabel};');
+  const { findPlaceExact } = fn();
+  const slw = findPlaceExact('水浪窩巴士站（企嶺下）');
+  assert.ok(slw && slw.name === '水浪窩營地', '水浪窩巴士站（企嶺下）要解去官方水浪窩營地');
+  assert.ok(Math.abs(slw.lat - 22.40274) < 1e-6 && Math.abs(slw.lon - 114.275183) < 1e-6, '水浪窩要用官方座標');
+  const hh = findPlaceExact('海下灣（海下村）');
+  assert.ok(hh && hh.name === '海下', '海下灣（海下村）要解去官方海下');
+  const cs = findPlaceExact('嶂上（許林士多）');
+  assert.ok(cs && cs.name === '嶂上營地', '嶂上（許林士多）要解去官方嶂上');
+  assert.equal(findPlaceExact('雞公山'), null, '山峰名唔應誤配營地（雞公山非 gazetteer）');
+});
+
+test('Phase 3.20 卡舊狀態修復：resetStaleUi＋route watchdog＋snapshot 只喺 settles 截＋startRoute 清舊圖＋bridge 截圖 timeout', () => {
+  assert.ok(html.includes('function resetStaleUi('), '要有 resetStaleUi 清舊輸出');
+  assert.ok(html.includes('let routeTimer=null;'), '要有計路 watchdog');
+  assert.ok(html.includes('計路逾時（150 秒冇回應）。已解除鎖定'), 'watchdog 逾時要解除鎖定可重新生成');
+  assert.ok(html.includes("send('route:cancel',{},rid);"), 'watchdog 要 cancel 釋放 bridge busy');
+  assert.ok(html.includes('if(!aiBusy&&!pendingId&&!pendingOptions) scheduleSnapshot();'), 'snapshot 只喺 settles 先截（避免中間舊圖）');
+  assert.ok((html.match(/resetStaleUi\(\);/g) || []).length >= 4, 'runPlan/runAiPlan/runDemo/btnConfirm 都要 resetStaleUi');
+  const bridge = fs.readFileSync(new URL('../src/bridge/embedBridge.ts', import.meta.url), 'utf8');
+  assert.ok(bridge.includes('Promise.race([cap(), capTimeout])'), 'bridge 截圖要有 timeout 釋放 snapshotBusy');
+  assert.ok(bridge.includes('45000'), '截圖 timeout 45s');
+});
+
+test('Phase 3.20 唔行回頭路：原則10＋保留景點閉合環線＋autoClean 唔刪官方景點＋refine 環線指示', () => {
+  assert.ok(html.includes('10. 極少行回頭路'), '原則10 極少行回頭路');
+  assert.ok(html.includes('除非景點真係掘頭'), '真掘頭先至允許原路返');
+  assert.ok(html.includes('海下→白沙澳→大灘'), '環線閉合例子');
+  assert.ok(html.includes('function isKnownPlace('), '要有 isKnownPlace 保留官方景點');
+  assert.ok(html.includes('removableCp(a.to)&&!isKnownPlace(a.to.label)'), 'autoClean 回頭路唔刪官方景點');
+  assert.ok(html.includes('唔好為消除回頭路而刪走景點'), 'refine 指示保留景點閉合環線');
 });
