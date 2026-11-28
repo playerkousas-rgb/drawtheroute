@@ -428,3 +428,29 @@ AI 唔再估座標／距離（唔會再「估西灣山→離網→估鹹田灣�
 
 ### 測試
 - +1（gazetteer 31）：只守用戶約束／禁自加爬升／營地錨定／相鄰環線／報告一致／真實每日摘要／舊自加原則已刪。全套 66（gate 9＋contract 11＋embed 15＋gazetteer 31）。
+
+## Phase 3.20 — 修卡舊圖／不能重新生成＋名稱正規化＋唔行回頭路（環線閉合）
+
+### 背景（用戶回饋）
+- 「生成過後就不能從新生成計劃；大圖卡著不動、唔消失、唔變新圖；其他可能卡舊版嘅地方都檢查」。
+- 「水浪窩巴士站位置又很奇怪」（AI 加 suffix 令名稱解析 miss→信 AI 估座標）。
+- 「海下村明明可以唔行回頭路、順便繞長啲，佢又冇揀」；「除非景點必須回路，正常行山很少走回頭路」。
+
+### 卡舊狀態審計＋修復
+- **resetStaleUi()**：runPlan／runAiPlan／runDemo／btnConfirm 四個新一轮入口清走舊大圖（mapImagePanel hide+empty）、舊報告、舊 result、舊 snapshot timers＋snapshotId、舊 pendingOptions／optionsTimer。→ 舊圖即刻消失，舊 snapshot-result 因 snapshotId=null 被 guard 丟棄。
+- **startRoute 清舊圖**：任何新計路（確認／refine／手動／示範）都清 snapDelayTimer／snapWaitTimer／snapshotId＋hide 大圖。→ 舊圖唔會當新答案。
+- **snapshot 只喺 settles 截**：route:result 改 `if(!aiBusy&&!pendingId&&!pendingOptions) scheduleSnapshot();`——refine／options 進行中唔截中間舊圖，避免「截咗舊圖、新圖被 snapshotBusy 擋」。
+- **計路 watchdog（routeTimer 150s）**：逾時清 pendingId＋refreshBusy＋誠實提示＋send route:cancel 釋放 bridge busy。→ 卡死都能重新生成（修「不能從新生成」）。route:result／route:error 清 watchdog。
+- **bridge 截圖 timeout（45s Promise.race）**：captureMap hang 都釋放 snapshotBusy。→ 之後截圖唔會被「截圖進行中」永遠擋死（卡舊圖根源之一）。
+
+### 名稱正規化（修水浪窩）
+- normPlaceLabel：剝走 `（…）/(…)`＋suffix（巴士總站／巴士站／渡輪碼頭／碼頭／營地／村）。
+- findPlaceExact：exact＋正規化 base exact＋「官方基名係 label 前綴」（pb≥2、base 更長）。→ 「水浪窩巴士站（企嶺下）」→官方水浪窩營地座標；「海下灣（海下村）」→海下；「嶂上（許林士多）」→嶂上營地。山峰名（雞公山）仍唔誤配營地。
+
+### 唔行回頭路（環線閉合、保留景點）
+- PLAN_PRINCIPLES 10：正常行山極少原路折返；除非真掘頭（單一徑進出）否則行環線／唔同徑返；掘頭海邊／半島（海下、灣仔）回程加另一側 CP（海下→白沙澳→大灘）閉合環線順便湊里程；唔好為消除回頭路刪景點；真掘頭要喺報告標明。
+- autoClean：回頭路分支加 `!isKnownPlace(a.to.label)`——官方／已核實景點保留俾 AI 閉合環線，唔自動刪走（generic shaping CP 仍清理）。isKnownPlace try/catch 令舊 harness 缺函數時维持舊行為。
+- refine backFail 指示：保留景點＋加回程 CP 閉合環線；只有真掘頭先至原路返並標明。
+
+### 測試
+- +3（gazetteer 34）：名稱正規化 functional（水浪窩／海下／嶂上官方座標、雞公山唔誤配）；卡舊狀態 substring（resetStaleUi×4／routeTimer／cancel／snapshot gating／bridge 45s race）；唔行回頭路 substring。更新 3.11／3.16 舊 assert 配合 3.20。全套 69（gate 9＋contract 11＋embed 15＋gazetteer 34）。

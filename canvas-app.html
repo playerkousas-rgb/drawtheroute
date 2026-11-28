@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DrawTheRoute 遠足助手 v3.19 — Gemini Canvas</title>
+<title>DrawTheRoute 遠足助手 v3.20 — Gemini Canvas</title>
 <!--
   DrawTheRoute 遠足助手（Phase 3.3 · 成員畫面 · 表格優先）
   ★ 貼入 Google Gemini Canvas 使用。
@@ -104,7 +104,7 @@
 <header>
   <span class="logo">🥾</span>
   <div>
-    <h1>DrawTheRoute 遠足助手 <span class="ver">v3.19</span></h1>
+    <h1>DrawTheRoute 遠足助手 <span class="ver">v3.20</span></h1>
     <div class="sub">填表格（可留空由 AI 補位／自由發揮），真實地圖即刻畫出路線</div>
   </div>
   <div class="spacer"></div>
@@ -259,11 +259,20 @@ function findPlace(label){
   return null;
 }
 /* 精確匹配（唔做模糊 substring）：用喺畫路點，避免「西灣山」呢類山峰名被誤配去「西灣營地」 */
+/* Phase 3.20：名稱正規化——剝走括號＋常見 suffix（巴士站／碼頭／營地／村），再做 exact＋「官方基名係 label 前綴」匹配。
+   令「水浪窩巴士站（企嶺下）」／「海下灣（海下村）」確定性咁解去官方座標，唔再跌入 AI 估座標分支。 */
+function normPlaceLabel(l){ return String(l||'').replace(/[（(][^）)]*[）)]/g,'').replace(/(巴士總站|巴士站|渡輪碼頭|碼頭|營地|村)$/,'').trim(); }
 function findPlaceExact(label){
   const l=String(label||'').trim();
   if(!l) return null;
   const lower=l.toLowerCase();
-  return GAZETTEER.find(p=>p.name===l||p.name.replace(/營地$/,'')===l||(p.nameEn||'').toLowerCase()===lower||(p.aliases||[]).some(a=>a===l))||null;
+  const base=normPlaceLabel(l), baseLower=base.toLowerCase();
+  return GAZETTEER.find(p=>{
+    const pb=p.name.replace(/營地$/,'');
+    return p.name===l||pb===l||(p.nameEn||'').toLowerCase()===lower||(p.aliases||[]).some(a=>a===l)
+      ||p.name===base||pb===base||(p.nameEn||'').toLowerCase()===baseLower||(p.aliases||[]).some(a=>a===base)
+      ||(pb.length>=2&&base.length>pb.length&&base.startsWith(pb));
+  })||null;
 }
 /* ═══════════════ Phase 3.14：MGRS／UTM → WGS84 ＋ 用戶指定 CP 解析 ═══════════════ */
 const UTM_A=6378137, UTM_F=1/298.257223563, UTM_E2=UTM_F*(2-UTM_F), UTM_EP2=UTM_E2/(1-UTM_E2), UTM_K0=0.9996, RAD=Math.PI/180;
@@ -389,6 +398,7 @@ let originalRequest='', currentNamePlan=null, refineRound=0, stopRefine=false;
 let fixedLabels=[], fixedCamps=[];                 // 用戶表格指定嘅固定點（AI 唔准郁）
 let lastResult=null;                               // 最近一次真實結果（俾手動「按其他要求調整」用）
 let snapshotId=null, snapDelayTimer=null, snapWaitTimer=null;
+let routeTimer=null;   // 計路 watchdog：逾時解除 pendingId 鎖定，避免卡死不能重新生成
 const MAX_REFINE_ROUNDS=6;                          // 預設上限；成員可喺表格較 0–12
 const MAX_DAY_ROWS=13;                              // 13 個營地 = 14 日（bridge MAX_DAYS=14）
 function refineCap(){
@@ -425,17 +435,20 @@ window.addEventListener('message',e=>{
     setStatus('ok','已連接 DrawTheRoute。填好表格撳「生成計劃」，或者撳「示範路線」。');
   } else if(d.type==='route:result'){
     if(d.requestId!==pendingId) return;
+    if(routeTimer){ clearTimeout(routeTimer); routeTimer=null; }
     pendingId=null; lastResult=d.result; renderResult(d.result); refreshBusy();
     $('btnNotesAdjust').classList.remove('hidden');
     if(autoClean(d.result)) return;   // 確定性清理中：重新計路，snapshot 等乾淨結果
     maybeRefine(d.result);
-    scheduleSnapshot();
+    // 只喺「 settles 」先截圖：若仍會 refine／options／計路，唔好截中間舊圖（避免卡舊圖）
+    if(!aiBusy&&!pendingId&&!pendingOptions) scheduleSnapshot();
   } else if(d.type==='route:options-result'){
     onDetourOptions(d.options);
   } else if(d.type==='route:error'){
     if(pendingOptions){ pendingOptions=null; }
     if(optionsTimer){ clearTimeout(optionsTimer); optionsTimer=null; }
     if(pendingId&&d.requestId!==pendingId) return;
+    if(routeTimer){ clearTimeout(routeTimer); routeTimer=null; }
     pendingId=null; refreshBusy();
     setStatus('bad','計路錯誤：'+(d.code||'')+' '+(d.message||''));
     setConn('ok','✓ DrawTheRoute 已就緒');
@@ -469,6 +482,7 @@ const DEMO_PLAN={
 function runDemo(){
   if(!acked){ setStatus('warn','仲未連接 DrawTheRoute，稍候再試。'); return; }
   stopRefine=true; refineRound=0; currentNamePlan=null;
+  resetStaleUi();
   fixedLabels=['北潭涌','上窰','北潭涌']; fixedCamps=[];
   pendingPlan=DEMO_PLAN;
   $('confirmPanel').classList.add('hidden');
@@ -563,6 +577,7 @@ function runPlan(){
   if(built.error){ setStatus('bad',built.error); return; }
   fixedLabels=built.fixedLabels; fixedCamps=built.campLabels;
   refineRound=0; stopRefine=false; lastResult=null; cleanDrops=0; cleanRemoved=new Set();
+  resetStaleUi();
   $('btnNotesAdjust').classList.add('hidden');
   currentNamePlan=toNamePlan(built.plan);
   originalRequest=describeForm();
@@ -642,6 +657,7 @@ async function runAiPlan(){
     if(Number.isFinite(maxAsc)&&maxAsc>0) plan.constraints.maxAscentMPerDay=Math.round(maxAsc);
     if(Number.isFinite(target)&&target>0) plan.targetTotalKm=target;
     refineRound=0; stopRefine=false; lastResult=null; cleanDrops=0; cleanRemoved=new Set();
+    resetStaleUi();
     $('btnNotesAdjust').classList.add('hidden');
     currentNamePlan=np; originalRequest=describeForm(); pendingPlan=plan;
     showConfirm(plan);
@@ -705,7 +721,8 @@ const PLAN_PRINCIPLES='【遠足策劃原則・你係領隊】呢個係遠足／
 +'6. 一次過諗好：第一輪就要出可行、貼路、合理嘅計劃，唔好留一堆爛段等後面慢慢改。\n'
 +'7. 分工：你負責策劃（先將要求嘅點全部 point 出嚟→睇點連貫達標→加入用戶要求），最後交 DrawTheRoute 引擎精確計算／微調；你嘅距離／爬升只係預算，真實數字以引擎為準。\n'
 +'8. 唔好虛構：山峰未必係三角網測站，唔好作測站編號（例如「77 雞公山」並不存在）；唔肯定就用山名＋真實座標，或只用確實存在嘅編號／名。已知徑口／營地（如水浪窩）優先用官方名，唔好自俾座標。\n'
-+'9. 報告必須同輸出一致：report 描述嘅點／日數／起終點必須同你輸出嘅 JSON 完全相同；唔好報告一套、輸出另一套。真實距離／爬升以 DTR 引擎為準。\n';
++'9. 報告必須同輸出一致：report 描述嘅點／日數／起終點必須同你輸出嘅 JSON 完全相同；唔好報告一套、輸出另一套。真實距離／爬升以 DTR 引擎為準。\n'
++'10. 極少行回頭路：正常行山幾乎唔會原路折返。除非景點真係掘頭（只有一條徑進出、無其他回程徑，例如某山頂支徑），否則一律行環線／唔同徑返。去海邊／半島掘頭位（海下、灣仔半島呢類）時，回程加另一側嘅村／路口 CP（例如海下→白沙澳→大灘）閉合環線，順便湊里程；唔好為咗消除回頭路而刪走你想去嘅景點。真係無可避免嘅回頭路要喺報告如實標明「掘頭、必須原路返」。\n';
 const BASE_RULES='你係遠足路線調整助手。第一輪計劃已由用戶表格生成，你只負責按真實距離加減「畫路中途點 CP」。只輸出 JSON，唔好有其他文字。\n'+PLACE_RULES+'\n- 每次最多新增 2 個畫路 CP（role="cp"，用山峰／山坳／路口／海邊點，官方測站／標距柱或網上座標皆可；唔好用營地），要揀地理上順路嘅；太長就移除畫路 CP。';
 /* 生成用：用戶留空起終點（或全部留空）→ AI 按已填資料補位／自由發揮 */
 const GEN_RULES='你係資深遠足導師／領隊，策劃切實可行、合理嘅遠足／遠足營路線。按用戶填咗嘅資料生成完整路線計劃；留空嘅欄位由你按用戶其他資料合理揀選。只輸出 JSON，唔好有其他文字。\n'+PLAN_PRINCIPLES+PLACE_RULES+'\n- 用戶已填嘅起點／終點／營地／目標公里必須尊重；留空嘅由你。全部留空就自由發揮揀一條合理路線（畫路 CP 用山峰／山坳／路口／海邊點，官方測站／標距柱或網上座標皆可，唔好塞晒所有營地，唔好虛構座標；起終點冇預設，唔好預設北潭涌，按用戶資料自由揀全港合適起終點）。';
@@ -757,6 +774,7 @@ $('btnConfirm').addEventListener('click',()=>{
   if(!pendingPlan) return;
   $('confirmPanel').classList.add('hidden');
   cleanDrops=0; refineRound=0; stopRefine=false; cleanRemoved=new Set();
+  resetStaleUi();
   startRoute(pendingPlan);
 });
 $('btnCancelConfirm').addEventListener('click',()=>{ $('confirmPanel').classList.add('hidden'); pendingPlan=null; setStatus('info','已取消。'); });
@@ -765,6 +783,13 @@ $('btnCancelConfirm').addEventListener('click',()=>{ $('confirmPanel').classList
 function startRoute(plan){
   if(pendingId){ setStatus('warn','已有計路進行中。'); return; }
   pendingId=uuid(); refreshBusy();
+  if(routeTimer) clearTimeout(routeTimer);
+  routeTimer=setTimeout(()=>{ routeTimer=null; if(pendingId){ const rid=pendingId; pendingId=null; refreshBusy(); $('btnStopRefine').classList.add('hidden'); setStatus('warn','計路逾時（150 秒冇回應）。已解除鎖定，你可以重新生成計劃。'); send('route:cancel',{},rid); } },150000);
+  // 3.20：任何新計路（確認／refine／手動調整／示範）都即刻清走舊大圖＋舊 snapshot，避免舊圖當新答案
+  if(snapDelayTimer){ clearTimeout(snapDelayTimer); snapDelayTimer=null; }
+  if(snapWaitTimer){ clearTimeout(snapWaitTimer); snapWaitTimer=null; }
+  snapshotId=null;
+  $('mapImagePanel').classList.add('hidden'); $('mapImageBody').innerHTML='';
   $('resultPanel').classList.remove('hidden');
   $('resultBody').innerHTML='<div class="muted">⏳ DrawTheRoute 用真實 BRouter 山徑引擎計路中…（可能要十幾秒）</div>';
   setStatus('info','計路中…'+(refineRound>0?('（第 '+refineRound+' 次調整）'):''));
@@ -826,13 +851,16 @@ function detectBacktrack(result){
   return pairs;
 }
 function removableCp(end){ const w=((pendingPlan&&pendingPlan.waypoints)||[]).find(x=>x.id===end.id); return !!(w&&w.role==='cp'&&!w._userFixed); }
+/* 3.20：官方／已核實景點（徑口／村／碼頭／營地／測站／標距柱）——回頭路時保留俾 AI 閉合環線，唔好自動刪走。
+   try/catch：測試 harness 未必注入 gazetteer 函數，缺咗就当未知（維持舊清理行為）。 */
+function isKnownPlace(label){ try{ return !!(findPlaceExact(label)||findTrigStation(label)||findDistancePost(label)); }catch(_){ return false; } }
 /* 確定性清理：移除造成穿海直線／掘頭原路來回嘅畫路 CP，再計——保證地圖乾淨，唔靠 AI */
 function autoClean(result){
   const drop=new Set();
   const safety=new Set();
   (result.legs||[]).filter(l=>!l.snapped).forEach(l=>{ [l.from,l.to].forEach(e=>{ if(removableCp(e)){ drop.add(e.id); safety.add(e.id); } }); });
   const legs=result.legs||[];
-  for(let i=0;i<legs.length-1;i++){ const a=legs[i],b=legs[i+1]; if(a.snapped&&b.snapped&&(mutualOverlap(a,b)>OVERLAP_FRAC||(a.to&&b.from&&a.to.id===b.from.id&&overlapFrac(a.geometry,b.geometry)>OVERLAP_FRAC))){ if(removableCp(a.to)) drop.add(a.to.id); } }
+  for(let i=0;i<legs.length-1;i++){ const a=legs[i],b=legs[i+1]; if(a.snapped&&b.snapped&&(mutualOverlap(a,b)>OVERLAP_FRAC||(a.to&&b.from&&a.to.id===b.from.id&&overlapFrac(a.geometry,b.geometry)>OVERLAP_FRAC))){ if(removableCp(a.to)&&!isKnownPlace(a.to.label)) drop.add(a.to.id); } }
   if(!drop.size) return false;
   // 離網／跨海 CP 嘅移除係安全嘢，永遠執行（唔受 cap 限制，保證地圖冇游水直線）；cap 只限 spur／回頭路優化移除
   if(cleanDrops>=MAX_CLEAN_DROPS && safety.size===0) return false;
@@ -957,7 +985,7 @@ function maybeRefine(result){
   $('btnStopRefine').classList.remove('hidden');
   setStatus('info','第 '+refineRound+'／'+cap+' 次調整：'+(snapFail?'有 '+badLegs.length+' 段貼唔到山徑，AI 替換離網 CP 中…':(backFail?'偵測到回頭路，AI 改路中…':'而家 '+distKm.toFixed(1)+' km'+(ascFail?'，爬升超標':'')+'，AI 加減中途點中…')));
   let instr='保持已貼路／達標嘅骨架，只作最小必要修改，唔好成個計劃重砌（避免來回震盪、用盡回合）。';
-  if(backFail) instr+='偵測到回頭路／同一條山徑原路來回（路段重疊）：'+backTxt+'。請改行唔同山徑嘅路徑，移除掘頭 spur／死胡同中途點，唔好原路來回（除非用戶明確要求來回）。';
+  if(backFail) instr+='偵測到回頭路／同一條山徑原路來回（路段重疊）：'+backTxt+'。正常行山極少行回頭路：請保留你想去嘅景點，加一個回程 CP 行另一條山徑閉合環線（例如海下→白沙澳→大灘），唔好原路折返、亦唔好為消除回頭路而刪走景點。只有真掘頭（無其他回程徑）先至允許原路返，並喺報告標明「掘頭、必須原路返」。';
   if(snapFail){
     instr+='以下路段貼唔到山徑（直線備援，不可接受）：'+legTxt+'。請修理：';
     instr+='對每段出事路段，若果端點係可移除嘅畫路 CP（role="cp"），將佢替換做同一山徑網絡上、唔使跨海／跨水塘嘅點（沿徑標距柱／路口／山坳，可用編號如 M048 或網上真實座標）；';
@@ -1068,6 +1096,17 @@ function renderResult(r){
 function fmtMin(m){ if(m==null) return '—'; const h=Math.floor(m/60), mm=Math.round(m%60); return h>0?(h+' 小時 '+mm+' 分'):(mm+' 分'); }
 
 /* ═══════════════ 地圖大圖（向 DTR 攞 PNG，解決 iframe 太細） ═══════════════ */
+/* Phase 3.20：新一轮計劃／計路開始時，清走所有舊輸出＋舊 snapshot／options 狀態，避免卡舊圖／舊報告 */
+function resetStaleUi(){
+  if(snapDelayTimer){ clearTimeout(snapDelayTimer); snapDelayTimer=null; }
+  if(snapWaitTimer){ clearTimeout(snapWaitTimer); snapWaitTimer=null; }
+  snapshotId=null;
+  $('mapImagePanel').classList.add('hidden'); $('mapImageBody').innerHTML='';
+  $('reportPanel').classList.add('hidden'); $('reportBody').innerHTML=''; lastReportText='';
+  $('resultPanel').classList.add('hidden');
+  if(optionsTimer){ clearTimeout(optionsTimer); optionsTimer=null; }
+  pendingOptions=null;
+}
 function scheduleSnapshot(){
   if(snapDelayTimer) clearTimeout(snapDelayTimer);
   snapDelayTimer=setTimeout(()=>{ snapDelayTimer=null; requestSnapshot(); },1500);

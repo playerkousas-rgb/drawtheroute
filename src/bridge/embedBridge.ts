@@ -281,7 +281,9 @@ export function useEmbedBridge(deps: BridgeDeps): void {
         if (!cap) { send('map:snapshot-error', { message: '呢個版本未支援地圖截圖。' }, env.requestId); return; }
         if (snapshotBusy) { send('map:snapshot-error', { message: '截圖進行中，請稍候。' }, env.requestId); return; }
         snapshotBusy = true;
-        cap().then(img => {
+        // 3.20：截圖加 45s timeout——captureMap  hang 住都要釋放 snapshotBusy，否則之後所有截圖被「截圖進行中」擋死（卡舊圖）
+        const capTimeout = new Promise<never>((_, rej) => window.setTimeout(() => rej(new Error('截圖逾時（45 秒）。')), 45000));
+        Promise.race([cap(), capTimeout]).then(img => {
           send('map:snapshot-result', { image: img.dataUrl, width: img.width, height: img.height }, env.requestId);
         }).catch(err => {
           send('map:snapshot-error', { message: err instanceof Error ? err.message : '截圖失敗。' }, env.requestId);
