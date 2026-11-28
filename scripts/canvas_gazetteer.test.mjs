@@ -316,7 +316,7 @@ test('Phase 3.11：版號可見＋導師 persona＋起終點交通可達＋繞�
   assert.ok(t, 'title 要有版號');
   assert.ok(b, 'header 要有版號 badge');
   assert.equal(t[1], b[1], 'title 同 badge 版號要一致');
-  assert.equal(t[1], '3.18', '而家係 v3.18');
+  assert.equal(t[1], '3.19', '而家係 v3.19');
   // 導師 persona
   assert.ok(html.includes('資深遠足導師／領隊'), 'GEN 要以資深遠足導師／領隊身份策劃');
   assert.ok(html.includes('切實可行'), '要強調切實可行');
@@ -559,4 +559,15 @@ test('Phase 3.18：options watchdog＋報告複製/常駐＋互動地圖 toggle�
   assert.ok(html.includes('AI 今次冇返回策劃報告'), '冇報告都要常駐 panel（搵得到）');
   assert.ok(html.includes('id="btnToggleMap"'), '要有互動地圖 toggle');
   assert.ok(html.includes('id="mapwrap"'), 'mapwrap 要有 id 供 toggle');
+});
+
+test('Phase 3.19：只守用戶約束（唔自己加爬升上限）＋營地錨定＋相鄰營地中日環線＋報告一致＋真實每日摘要', () => {
+  assert.ok(html.includes('只守用戶明確設嘅約束'), '要明言只守用戶設嘅約束');
+  assert.ok(html.includes('用戶冇設爬升上限／配速，就唔好自己加'), '禁 AI 自加爬升上限');
+  assert.ok(html.includes('唔好為咗「減爬升」而改路或移除點'), '禁為減爬升亂改路');
+  assert.ok(html.includes('營地錨定每日'), '營地錨定每日');
+  assert.ok(html.includes('若兩個營地好近（<5km），中間嗰日要做一個環線／日遊'), '相鄰營地→中日環線');
+  assert.ok(html.includes('報告必須同輸出一致'), '報告要同 JSON 一致');
+  assert.ok(html.includes('DTR 真實每日數字'), '結果要有真實每日摘要對照報告');
+  assert.ok(!html.includes('每日負重合理：露營負重每日距離／爬升要適中'), '舊自加爬升原則已刪');
 });

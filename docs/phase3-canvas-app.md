@@ -409,3 +409,22 @@ AI 唔再估座標／距離（唔會再「估西灣山→離網→估鹹田灣�
 ### 測試
 - embed +1（15）：options 5 候選並行全返。
 - gazetteer +1（30）：watchdog／複製／常駐／toggle substring。全套 65（gate 9＋contract 11＋embed 15＋gazetteer 30）。
+
+## Phase 3.19 — 只守用戶約束＋營地錨定策劃法＋報告一致＋真實每日摘要
+
+### 背景（用戶回饋）
+- AI 報告自加「首日爬升 1363m→900m 以下」但用戶**冇設爬升上限**→ AI 发明約束、為「減爬升」移除 M018／把起點搬去西貢市中心行公路湊 km→路線離譜、報告同地圖唔匹配。
+- 用戶：參考其他 app／規劃教程；並要求「想像只俾猴塘溪＋大灘＋3D2N＋40km，你會點諗」。
+
+### 研究（規劃方法論）
+- 每日里程預算按體力／地形（新手 8–13km、熟手 16–24km），爬升係考慮因素**唔係硬上限**（除非用戶設）[2](https://adventurism.co/planning-multi-day-backpacking-trip-guide/)[4](https://homeyroamy.com/how-to-plan-a-multi-day-camping-trip/)。
+- 行程由**營地錨定**向外砌：每日段結束喺營地；用 topo/GPS 計每段距離＋爬升（=DTR 分工）[1](https://outdoorsvoyager.com/how-to-plan-multi-day-backpacking-itinerary)[3](https://piketrail.com/blogs/journal/how-to-plan-a-multi-day-backpacking-trip-detailed-steps-on-planning-packing-and-executing-a-multi-day-backpacking-adventure)。
+- bail-out／水源／後備營地；保守頭兩日[2](https://adventurism.co/planning-multi-day-backpacking-trip-guide/)。
+
+### 修復（prompt＋UI）
+- **PLAN_PRINCIPLES 4/4b/9**：④營地錨定每日＋相鄰營地(<5km)→中間日做環線／日遊（去回唔同徑）；④b **只守用戶明確設嘅約束**——冇設爬升上限就唔好自加／唔好為減爬升改路；距離係硬目標、用山徑 CP／環線湊，唔靠車路／搬起點去馬路樞紐；⑨報告必須同輸出 JSON 完全一致。
+- **renderResult 加真實每日摘要表**（日／km／爬升／下降／時間）＋註明「對照 AI 報告；報告只係預算／意圖，唔係事實」→ 用戶一眼睇穿報告同實際唔符。
+- 版號 v3.19。
+
+### 測試
+- +1（gazetteer 31）：只守用戶約束／禁自加爬升／營地錨定／相鄰環線／報告一致／真實每日摘要／舊自加原則已刪。全套 66（gate 9＋contract 11＋embed 15＋gazetteer 31）。
