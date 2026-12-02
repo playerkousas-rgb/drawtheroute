@@ -8,11 +8,14 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "tsx scripts/crosssection.test.mjs && node --test scripts/store_gate_verify.test.mjs && tsx --test scripts/bridge_contract.test.mjs && tsx --test --test-force-exit scripts/bridge_embed.test.mjs && node --test scripts/canvas_gazetteer.test.mjs",
+    "test": "tsx scripts/crosssection.test.mjs && node --test scripts/store_gate_verify.test.mjs && tsx --test scripts/bridge_contract.test.mjs && tsx --test --test-force-exit scripts/bridge_embed.test.mjs && node --test scripts/canvas_gazetteer.test.mjs && tsx --test mcp/mcp.test.ts",
+    "mcp": "tsx mcp/server.ts",
+    "extract:official": "node scripts/extract_official.mjs",
     "check:slim": "node scripts/slim-guard.mjs",
     "check": "tsc -b --verbose && vite build --mode production && node scripts/slim-guard.mjs"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@vercel/analytics": "^2.0.1",
     "file-saver": "^2.0.5",
     "framer-motion": "^12.35.0",
@@ -23,7 +26,8 @@
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "recharts": "^3.8.1",
-    "xlsx": "^0.18.5"
+    "xlsx": "^0.18.5",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",

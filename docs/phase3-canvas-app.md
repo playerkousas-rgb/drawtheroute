@@ -454,3 +454,21 @@ AI 唔再估座標／距離（唔會再「估西灣山→離網→估鹹田灣�
 
 ### 測試
 - +3（gazetteer 34）：名稱正規化 functional（水浪窩／海下／嶂上官方座標、雞公山唔誤配）；卡舊狀態 substring（resetStaleUi×4／routeTimer／cancel／snapshot gating／bridge 45s race）；唔行回頭路 substring。更新 3.11／3.16 舊 assert 配合 3.20。全套 69（gate 9＋contract 11＋embed 15＋gazetteer 34）。
+
+## Phase 3.20-MCP — 兩條並行、一個核心（路線 B：MCP server）
+
+### 用戶方向
+「有 ai agent 嘅人講一句就真係 plan 到遠足；冇 agent 嘅照用而家 app」（兩條並行）；「hm20c 只做底圖」；「而家設定＋路程表已經很完美」（路線 A 不動）。
+
+### 評估結論
+兩條並行＋low-level tools 係必要但唔足夠：弱 agent 唔識 drive refine loop。故加 **server-side 高階 `plan_hike` orchestration**，将確定性 loop encapsulate喺 server→任何 agent 講一句都出真 plan。
+
+### 實作（route A 完全不動）
+- `mcp/core/places.ts`：官方座標解析（official.json＝46 gaz/231 trig/940 dp，由 scripts/extract_official.mjs 從 html 抽出）；normPlaceLabel 跟 3.20。
+- `mcp/core/brouter.ts`：headless BRouter hiking-mountain、concurrency 4、失敗→straight 誠實；fetch 可注入（測試 mock）。
+- `mcp/core/orchestrator.ts`：plan_hike＝營地錨定→resolve→planRoute→analyzeRoute（复用 src/services/routeAnalysis，數字同 route A 對齊）→太短用官方山徑點貪心加長(bounded)→每日路程表→回頭路誠實報告→GeoJSON＋hm20c template。
+- `mcp/server.ts`：MCP SDK stdio；tools＝plan_hike/resolve_place/list_campsites/plan_route/leader_principles。
+- package.json：+@modelcontextprotocol/sdk+zod；scripts mcp/extract:official；test +mcp。
+
+### 驗證
+BUILD_OK；**73/73**（gate9+contract11+embed15+gazetteer34+MCP4）。MCP 測試：水浪窩正規化／plan_route snapped／plan_hike 2營地→3日+hm20c+報告／非官方營地誠實拒絕。sandbox 唔通 brouter.de→真實網絡驗證喺用戶機做。
