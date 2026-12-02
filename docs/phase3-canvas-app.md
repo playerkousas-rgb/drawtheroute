@@ -480,3 +480,11 @@ BUILD_OK；**73/73**（gate9+contract11+embed15+gazetteer34+MCP4）。MCP 測試
 - 修復：comment 內 `get_*/` 嘅 `*/` 提早結束 block comment 令 esbuild 爆→改寫。
 - 驗證：BUILD_OK；76/76（+session3）；HTTP smoke tools/list 16 tools＋resolve_place 官方水浪窩。
 - 試用教學：mcp/README（stdio config＋HTTP URL＋試一句）。
+
+## Phase 3.22-MCP — Vercel serverless 部署（api/mcp.ts）
+- api/mcp.ts：Vercel Node function，stateless Streamable HTTP（enableJsonResponse），复用 buildMcpServer()。POST /api/mcp。
+- vercel.json：functions api/mcp.ts maxDuration 60（plan_hike 多次 BRouter >10s 預設）。SPA rewrite 唔擋 /api（filesystem 先 check）。
+- Vercel outbound 通 brouter.de→remote agent 真實數字（解決 sandbox 限制）。
+- 自動波 stateless 完全得；手動波 in-memory（warm lambda）→跨 invocation 持久化需 KV（下一增量）。
+- 測試 +2（api integration：真 http server 包 handler，tools/list 16 tools＋resolve_place＋GET 405）。全套 78。
+- Agent URL：https://drawtheroute-yd8p.vercel.app/api/mcp。
