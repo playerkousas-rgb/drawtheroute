@@ -472,3 +472,11 @@ AI 唔再估座標／距離（唔會再「估西灣山→離網→估鹹田灣�
 
 ### 驗證
 BUILD_OK；**73/73**（gate9+contract11+embed15+gazetteer34+MCP4）。MCP 測試：水浪窩正規化／plan_route snapped／plan_hike 2營地→3日+hm20c+報告／非官方營地誠實拒絕。sandbox 唔通 brouter.de→真實網絡驗證喺用戶機做。
+
+## Phase 3.21-MCP — Manual control session＋HTTP transport（強 agent 當人咁揸）
+- mcp/core/session.ts：headless port useRouteManager（add/move/delete/insert_via）＋session state＋安全閘門（離網不合格/回頭路警告/起終點不可刪）＋gpx/geojson/profile/itinerary。sessionId 隔離。
+- mcp/server.ts：refactor buildMcpServer()（stdio＋HTTP 共用）；+11 manual tools。version 3.21.0。
+- mcp/http.ts：Streamable HTTP stateless per-request（serverless-friendly），bind 0.0.0.0:3001 POST /mcp；npm run mcp:http。
+- 修復：comment 內 `get_*/` 嘅 `*/` 提早結束 block comment 令 esbuild 爆→改寫。
+- 驗證：BUILD_OK；76/76（+session3）；HTTP smoke tools/list 16 tools＋resolve_place 官方水浪窩。
+- 試用教學：mcp/README（stdio config＋HTTP URL＋試一句）。

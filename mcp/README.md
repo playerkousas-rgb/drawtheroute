@@ -33,3 +33,26 @@ Agent（Claude Desktop／任何 MCP client）config 指去 `npm run mcp` 即可�
 - sandbox  outbound 只限 github/npm/pypi，brouter.de 唔通→真實網絡驗證喺用戶機／部署環境做（測試用 mock）。
 - render_map PNG（headless tile 拼接）放第二階段；而家回 GeoJSON＋hm20c tile template。
 - HTTP/SSE remote transport 放下一增量（而家 stdio）。
+
+## Phase 3.21 — Manual control（強 agent 當人咁揸 DTR）＋HTTP transport
+新增 session tools：`new_session`／`add_waypoint`／`move_waypoint`／`delete_waypoint`／`insert_via`／`get_state`／`get_profile`／`get_itinerary`／`set_basemap`／`export_gpx`／`export_map`。
+每次 mutate 重計＋回傳真實狀態＋安全警告（離網＝不合格、回頭路＝警告、起終點不可刪）。session 以 `sessionId` 隔離。
+
+## 點比人地嘅 agent 試
+### 方法 1：本地 stdio（Claude Desktop／Cursor／任何 MCP client）
+`claude_desktop_config.json`（或 Cursor mcp settings）：
+```json
+{ "mcpServers": { "drawtheroute": { "command": "npm", "args": ["run","mcp"], "cwd": "/path/to/drawtheroute" } } }
+```
+### 方法 2：HTTP（远程 agent，唔使本地 install）
+```
+npm run mcp:http        # bind 0.0.0.0:3001，POST /mcp
+```
+agent／client 指去 `http://<host>:3001/mcp`（Streamable HTTP, JSON response）。
+- 而家 sandbox 已起咗 live preview（port 3001）：把 `{preview-host}/mcp` 俾人地 agent 即可試。
+- 公眾長期 endpoint：把同一 node server 部署去任何 host（Render／Fly／Vercel container）即可。
+### 試一句
+> 「用 drawtheroute：猴塘溪＋大灘、3日2夜、40km」→ agent call `plan_hike`。
+> 強 agent 想精雕：`new_session`→`add_waypoint(海下)`→`insert_via(白沙澳)`→`get_state`→`export_gpx`。
+### 注意
+sandbox outbound 唔通 brouter.de→呢度計路會 straight（snapped=false）；真實數字喺你部機／部署環境（通 brouter.de）先準。resolve_place／list_campsites／session 編輯協議而家已可試。
