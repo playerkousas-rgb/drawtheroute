@@ -4,8 +4,9 @@
  * 名稱正規化跟 Canvas 3.20（剝括號＋suffix＋前綴匹配），兩條路線行為一致。
  */
 import data from '../data/official.json';
+import { landmassOfSiteId, districtOfSiteId, LANDMASS_ZH } from './landmass';
 
-export interface Place { name: string; lat: number; lon: number; kind: string; source: string; nameEn?: string; }
+export interface Place { name: string; lat: number; lon: number; kind: string; source: string; nameEn?: string; landmass?: string; district?: string; }
 const GAZ = (data as any).GAZETTEER as any[];
 const TRIG = (data as any).TRIG_DATA as any[];
 const TRIG_ZH = (data as any).TRIG_ZH as Record<string, string>;
@@ -56,7 +57,7 @@ export function findPlaceExact(label: string): Place | null {
       || p.name === base || pb === base || (p.nameEn || '').toLowerCase() === baseLower || (p.aliases || []).some((a: string) => a === base)
       || (pb.length >= 2 && base.length > pb.length && base.startsWith(pb));
   });
-  return hit ? { name: hit.name, lat: hit.lat, lon: hit.lon, kind: hit.kind, source: hit.source, nameEn: hit.nameEn } : null;
+  return hit ? { name: hit.name, lat: hit.lat, lon: hit.lon, kind: hit.kind, source: hit.source, nameEn: hit.nameEn, landmass: landmassOfSiteId(hit.siteId), district: districtOfSiteId(hit.siteId) } : null;
 }
 
 export function findTrig(label: string): Place | null {
@@ -86,8 +87,9 @@ export function resolvePlace(label: string): Place | null {
 }
 
 export function campsites(): Place[] {
-  return GAZ.filter(p => p.kind === 'campsite').map(p => ({ name: p.name, lat: p.lat, lon: p.lon, kind: p.kind, source: p.source }));
+  return GAZ.filter(p => p.kind === 'campsite').map(p => ({ name: p.name, lat: p.lat, lon: p.lon, kind: p.kind, source: p.source, landmass: landmassOfSiteId(p.siteId), district: districtOfSiteId(p.siteId) }));
 }
+export { LANDMASS_ZH };
 
 /** 起終點留空時：揀最近营嘅官方交通站（巴士／小巴／鐵路）；冇運輸數據先退回 gazetteer 徑口／碼頭。 */
 export function nearestTrailhead(c: { lat: number; lon: number }): Place | null {

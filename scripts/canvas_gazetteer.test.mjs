@@ -92,7 +92,7 @@ test('起終點可留空 → AI 補位；全部留空 → AI 自由發揮（唔�
   assert.ok(html.includes('GEN_RULES'), '要有生成用 AI rules');
   assert.ok(html.includes('function skeletonFromPlan('), '要鎖定生成計劃骨架做固定點');
   assert.ok(html.includes('自由發揮揀一條合理路線'), '全部留空要俾 AI 自由發揮');
-  assert.ok(html.includes('callGemini(spec, GEN_RULES)'), '生成路徑要用 GEN_RULES');
+  assert.ok(html.includes('parts:[{text:GEN_RULES+'), '生成路徑要用 GEN_RULES（領隊對話）');
   // AI 補位仍然要守住固定點同點數上限
   assert.ok(html.includes('const ferr=checkFixed(np)'), 'AI 生成後要核對用戶填咗嘅點');
   assert.ok(html.includes('>24'), 'AI 生成計劃要守 24 點上限');
@@ -316,7 +316,7 @@ test('Phase 3.11：版號可見＋導師 persona＋起終點交通可達＋繞�
   assert.ok(t, 'title 要有版號');
   assert.ok(b, 'header 要有版號 badge');
   assert.equal(t[1], b[1], 'title 同 badge 版號要一致');
-  assert.equal(t[1], '3.23', '而家係 v3.23');
+  assert.equal(t[1], '3.24', '而家係 v3.24');
   // 導師 persona
   assert.ok(html.includes('資深遠足導師／領隊'), 'GEN 要以資深遠足導師／領隊身份策劃');
   assert.ok(html.includes('切實可行'), '要強調切實可行');
@@ -341,7 +341,7 @@ test('Phase 3.12：blacklist 被移除點（嚴禁加返）＋跨海安全移除
   assert.equal((html.match(/嚴禁再加返/g) || []).length, 2, 'auto-refine 同 manual 兩處都要有 blacklist');
   assert.ok(html.includes('let cleanRemoved=new Set();'), '要有 cleanRemoved 聲明');
   // reset 語義：3 個新計劃入口 reset；applyAdjust（每輪 refine）唔 reset（blacklist 要跨回合保留）
-  assert.equal((html.match(/cleanRemoved=new Set\(\);/g) || []).length, 4, '1 聲明＋3 入口 reset＝4');
+  assert.equal((html.match(/cleanRemoved=new Set\(\);/g) || []).length, 5, '1 聲明＋4 入口 reset＝5（runPlan／finalizeLeaderPlan／importGpx／confirm）');
   assert.ok(html.includes('currentNamePlan=np; pendingPlan=plan; cleanDrops=0;'), 'applyAdjust 只 reset cleanDrops');
   assert.ok(!html.includes('currentNamePlan=np; pendingPlan=plan; cleanDrops=0; cleanRemoved'), 'applyAdjust 唔可以 reset cleanRemoved（否則 blacklist 每輪失效）');
   // 跨海安全移除唔设 cap
@@ -497,7 +497,7 @@ test('Phase 3.15：領隊策劃原則 prompt＋山頂起終點 code 把關＋ref
   // 山頂起終點 code 把關（自動修正一次）
   assert.ok(html.includes('const badStart=!startName&&!!findTrigStation'), '起點山頂把關（AI 揀先改）');
   assert.ok(html.includes('const badFin=!finishName&&!!(finW&&findTrigStation(finW.label))'), '終點山頂把關');
-  assert.ok(html.includes('for(let attempt=0; attempt<2; attempt++)'), '把關要有界重試（一次修正）');
+  assert.ok(html.includes('if((badStart||badFin)&&!leaderTrigRetried)'), '把關要有界重試（一次修正，leaderTrigRetried）');
   assert.ok(html.includes('AI 仍揀山頂／三角網測站做起終點'), '修正後仍山頂要誠實拒絕');
   // refine 最小修改穩定
   assert.ok(html.includes('保持已貼路／達標嘅骨架，只作最小必要修改'), 'refine 要最小修改避免震盪');

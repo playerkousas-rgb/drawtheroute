@@ -14,19 +14,50 @@ import * as places from './core/places';
 import { transportAtDistance } from './core/transport';
 import { daylightWindow, hhmm } from './core/daylight';
 import { getSession, newSession } from './core/session';
+import { gpxToSkeleton } from './core/gpx';
+import { preflightCamps } from './core/landmass';
 
 const txt = (v: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(v, null, 2) }] });
 const sid = z.string().optional();
 
 export function buildMcpServer(): McpServer {
-  const server = new McpServer({ name: 'drawtheroute', version: '3.23.0' });
+  const server = new McpServer({ name: 'drawtheroute', version: '3.24.0' });
 
   server.registerTool('resolve_place', {
-    description: '把地名解析做官方／已核實座標（AFCD 營地／地政測站／標距柱／gazetteer）。永不 AI 估。例：水浪窩巴士站（企嶺下）→官方水浪窩。',
+    description: '把地名解析做官方／已核實座標（AFCD 營地／地政測站／標距柱／gazetteer）。永不 AI 估。營地另回 landmass／district（由官方 siteId 推導），俾 agent 預判跨陸塊可行性。例：水浪窩巴士站（企嶺下）→官方水浪窩。',
     inputSchema: { name: z.string() },
   }, async ({ name }) => txt(places.resolvePlace(name)));
 
-  server.registerTool('list_campsites', { description: '列出全部 AFCD 官方營地（過夜只可以用呢啲）。', inputSchema: {} }, async () => txt(places.campsites()));
+  server.registerTool('list_campsites', { description: '列出全部 AFCD 官方營地（過夜只可以用呢啲），連 landmass／district——相連兩晚必須同一連接陸塊（西貢 vs 大嶼山隔海，行唔通）。', inputSchema: {} }, async () => txt(places.campsites()));
+
+  server.registerTool('preflight_camps', {
+    description: 'Phase 3.24 預檢（識預判）：俾一組過夜營地，未計路就判斷係咪同一連接陸塊。隔海（例如西貢＋大嶼山）→回 needs_input＋blockers＋同陸塊官方替代營地。agent 收到 needs_input 應該問返用戶，唔好夾硬計、唔好靜靜雞換營地。',
+    inputSchema: { camps: z.array(z.string()) },
+  }, async ({ camps }) => txt(preflightCamps(camps)));
+
+  server.registerTool('import_gpx', {
+    description: 'Phase 3.24 識抄真實路線：食 GPX（貼 XML 或俾 URL），deterministic parse＋Douglas-Peucker 簡化做 CP 骨架，交 DTR 引擎貼路＋真實數字＋gate 驗證。LLM 只負責搵路線，座標唔經 LLM 把口。抄返嚟只係骨架，真實距/爬升以引擎為準；來源要 attribution。',
+    inputSchema: { gpx: z.string().optional().describe('GPX XML 內容'), url: z.string().optional().describe('GPX URL（server-side fetch）'), maxPoints: z.number().optional().describe('簡化後最多 CP 數，默认 20'), route: z.boolean().optional().describe('true＝即時用 BRouter 貼路計真實數字') },
+  }, async (a) => {
+    let xml = a.gpx || '';
+    let source = '用戶貼上 GPX';
+    if (!xml && a.url) {
+      try { const r = await fetch(a.url); if (!r.ok) return txt({ error: 'GPX URL HTTP ' + r.status }); xml = await r.text(); source = a.url; }
+      catch (e: any) { return txt({ error: 'fetch GPX 失敗：' + (e?.message || e) + '——請改用貼 GPX 內容' }); }
+    }
+    if (!xml) return txt({ error: '請俾 gpx（XML）或 url' });
+    const sk = gpxToSkeleton(xml, a.maxPoints ?? 20);
+    if (sk.points.length < 2) return txt({ error: 'GPX 冇足夠香港範圍內嘅點', skeleton: sk });
+    const out: any = { source, attribution: 'GPX 來源：' + source + '（請保留出處；ODbL 數據要 share-alike）', skeleton: sk, note: '呢個只係骨架；真實距離／爬升以 DTR 引擎貼路為準，跨海／離網／日照 gate 照樣把關。' };
+    if (a.route) {
+      const { planRoute } = await import('./core/brouter');
+      const r = await planRoute(sk.points);
+      const { analyzeRoute } = await import('../src/services/routeAnalysis');
+      const stats = analyzeRoute(r.segments, { baseSpeedKmh: 3.5, ascentPer20m: 7, descentPer20m: 2 }).stats;
+      out.route = { snapped: r.legMeta.every(m => m.snapped), unsnapped: r.legMeta.filter(m => !m.snapped).length, distanceKm: +stats.totalDistance.toFixed(2), ascentM: stats.totalAscent, descentM: stats.totalDescent, minutes: Math.round(stats.estimatedTime), legs: r.legMeta };
+    }
+    return txt(out);
+  });
 
   server.registerTool('plan_route', {
     description: '用真實 BRouter hiking-mountain 計多點路線，回 legs＋snapped＋真實距離／爬升。',
@@ -34,7 +65,7 @@ export function buildMcpServer(): McpServer {
   }, async ({ points }) => txt(await planRoute(points)));
 
   server.registerTool('plan_hike', {
-    description: '一句話→真實遠足計劃（自動波）。agent 只解析句子做 requirements，server 做晒策劃＋計數＋繞路＋路程表＋報告＋GeoJSON＋hm20c。Phase 3.23：起終點留空會用 reverse day-budget 反查官方交通站；日照硬閘（日出起步、天黑前到營）；路程表含小休／午餐時間軸。',
+    description: '一句話→真實遠足計劃（自動波）。agent 只解析句子做 requirements，server 做晒策劃＋計數＋繞路＋路程表＋報告＋GeoJSON＋hm20c。Phase 3.23：起終點留空會用 reverse day-budget 反查官方交通站；日照硬閘；路程表含小休／午餐。Phase 3.24：營地跨陸塊（隔海）→回 status=needs_input＋blockers＋suggestions，agent 要問返用戶，唔好夾硬計。',
     inputSchema: { start: z.string().optional(), finish: z.string().optional(), camps: z.array(z.string()), targetKm: z.number().optional(), tolKm: z.number().optional(), date: z.string().optional().describe('YYYY-MM-DD，計日照；缺省今日'), day1Km: z.number().optional().describe('D1 目標里數（反查交通站）'), dayLastKm: z.number().optional().describe('最後日目標里數'), bufferMin: z.number().optional().describe('日落前延誤 buffer，默认 60'), startMin: z.number().optional().describe('起步分鐘（自午夜），默认日出') },
   }, async (req) => txt(await planHike(req)));
 
@@ -54,7 +85,11 @@ export function buildMcpServer(): McpServer {
     return txt({ date: w.date, sunrise: hhmm(w.sunriseMin), sunset: hhmm(w.sunsetMin), start: hhmm(w.startMin), end: hhmm(w.endMin), availableMin: w.availableMin, bufferMin: w.bufferMin });
   });
 
-  server.registerTool('leader_principles', { description: '領隊策劃原則（Phase 3.23 操作系統：reverse day-budget／日照硬閘／兩階段路程表／只守用戶約束／報告一致）。', inputSchema: {} }, async () => txt([
+  server.registerTool('leader_principles', { description: '領隊策劃原則（Phase 3.24：識預判／識講嘢／識上網／識抄真實路線＋3.23 reverse day-budget／日照硬閘／兩階段路程表／只守用戶約束／報告一致）。', inputSchema: {} }, async () => txt([
+    '【識預判】計路之前先用常識＋landmass 判斷可行性：相連兩晚營地隔海（西貢 vs 大嶼山／離島）＝行唔通，即刻向用戶講「你個計劃行唔通」＋俾同陸塊官方替代（preflight_camps），唔好夾硬計、唔好靜靜雞換用戶嘅營地。只挑戰明顯矛盾，唔發明約束；唔肯定就照計俾引擎裁決。',
+    '【識講嘢】你係識對話嘅領隊，唔係填 JSON 機器：諗唔通／有用戶先決嘅分叉，就問用戶（needs_input／clarify），唔好靜靜雞估。用戶 override「照計」就照行，引擎仍誠實把關。',
+    '【識上網】你可以上網搵真實路線／徑口／交通資料（agent 自帶 search）；但所有地名／座標／交通站必須通過 DTR 核實（resolve_place／plan_route），真實距離／時間以引擎為準，唔好信網上嘅距離估計。',
+    '【識抄真實路線】上網搵人哋行過嘅 GPX 係最易嘅起步點：用 import_gpx（俾 URL 或 XML）交 DTR deterministic parse＋簡化＋貼路驗證，座標唔好自己抄／重打。抄返嚟只係骨架，按用戶營地／目標改，來源要 attribution。',
     '營地錨定每日：第 i 日結束喺第 i 個營地；相鄰營地好近(<5km)→中間日做環線／日遊。',
     'Reverse day-budget：D1/D3 目標里數→反查官方交通站（transport_near，真實山徑距）→環線日＝總距−D1−D3；唔合理換交通站旋鈕，唔刪景點。',
     '起終點必須官方交通可達（巴士／小巴／鐵路／碼頭），嚴禁山頂／測站做起終點；唔好預設北潭涌。',

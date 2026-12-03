@@ -18,6 +18,7 @@ import * as places from './places';
 import { pickTransportAtDistance } from './transport';
 import { daylightWindow, fitsDaylight, hhmm, type DaylightWindow } from './daylight';
 import { buildDaySchedule, type DaySchedule, type SchedLeg } from './itinerary';
+import { preflightCamps, LANDMASS_ZH } from './landmass';
 
 const NAISMITH: NaismithSettings = { baseSpeedKmh: 3.5, ascentPer20m: 7, descentPer20m: 2 };
 const HM20C = { basemap: 'hm20c', tileUrl: 'https://mapapi.geodata.gov.hk/gs/api/v1.0.0/xyz/basemap/WGS84/{z}/{x}/{y}.png', credit: 'Map from Lands Department' };
@@ -46,6 +47,21 @@ export async function planHike(req: HikeReq, fetchImpl?: FetchLike) {
     return { label: p.name, lat: p.lat, lon: p.lon, kind: p.kind, source: p.source };
   });
   if (!campPts.length) throw new Error('至少一個官方營地');
+
+  // ── Phase 3.24 預檢（識預判）：相連營地必須同一連接陸塊；隔海→即刻 needs_input，唔使 call BRouter ──
+  const pre = preflightCamps(campPts.map(c => c.label));
+  if (!pre.ok) {
+    return {
+      ok: false, status: 'needs_input' as const,
+      blockers: pre.blockers, suggestions: pre.suggestions, camps: pre.camps,
+      report: [
+        '預檢（唔使計路）：' + pre.blockers.join('；') + '。',
+        '建議改一個營地（同陸塊官方營地）：' + pre.suggestions.map(s => s.camp + '（' + s.district + '）').join('、') + '。',
+        '領隊意見：用戶嘅計劃行唔通——請用戶揀一個替代營地，或明確 override 先至照計（引擎仍會誠實把關）。',
+      ],
+    };
+  }
+
   const target = req.targetKm, tol = req.tolKm ?? 2;
   const window: DaylightWindow = daylightWindow({ date: req.date, bufferMin: req.bufferMin, startMin: req.startMin });
 
@@ -68,6 +84,7 @@ export async function planHike(req: HikeReq, fetchImpl?: FetchLike) {
     else { finish = toNamed(places.nearestTransport(campPts[campPts.length - 1])!); report.push('最後日起點：' + finish.label + '（最近官方交通站）。'); }
   } else { finish = toNamed(places.nearestTransport(campPts[campPts.length - 1])!); }
   report.push('骨架：' + [start.label, ...campPts.map(c => c.label), finish.label].join(' → ') + '（營地錨定每日）。');
+  report.push('陸塊預檢：' + pre.camps.map(c => c.name + '（' + (LANDMASS_ZH[c.landmass] || c.landmass) + '）').join('、') + '——同一連接山徑網絡，可行。');
   report.push('日照窗口（' + window.date + '）：' + hhmm(window.startMin) + ' 起步 → ' + hhmm(window.endMin) + ' 前到營（日落 ' + hhmm(window.sunsetMin) + ' − ' + window.bufferMin + ' 分鐘延誤 buffer）；全程負重自攜、唔寄放裝備。');
 
   let skeleton: NamedPoint[] = [start, ...campPts, finish];
