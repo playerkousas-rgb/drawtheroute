@@ -515,3 +515,38 @@ BUILD_OK；**73/73**（gate9+contract11+embed15+gazetteer34+MCP4）。MCP 測試
 
 ### 驗證
 BUILD_OK＋slim 全綠；**87/87**（gate9+contract11+embed15+gazetteer34+MCP4+session3+api2+transport5+canvas_transport4）。
+
+## Phase 3.24 — 領隊 agent 升級（識預判／識講嘢／識上網／識抄真實路線）
+
+病根：一直當 Gemini 係「一次性 JSON 產生器」——`callGemini` 淨係收 plan JSON，GEN_RULES 寫死「只輸出 JSON，唔好有其他文字」。但 Gemini 本質係識對話、識上網、識研究嘅 LLM。我哋封咗佢把口、冇俾佢 search tool（prompt 叫佢「網上搵座標」但冇開 tool，逼佢靠記憶估＝hallucination 來源）。呢個 phase 放返佢把口＋俾佢工具，DTR 做驗證網。
+
+### 識預判（Phase 0，deterministic＋LLM）
+- 由 AFCD 官方 siteId prefix 推導陸塊：SKW/SKE/MOS/PC/PSL/SM/TL/TMS＝新界相連山徑網絡；LN/LS＝大嶼山；PCE＝東平洲、TLF＝東龍洲（離島要坐船）。`landmass.ts`（MCP）＋canvas inline `landmassOfSiteId／preflightCampsJS`。
+- 相連兩晚營地隔海（西貢＋大嶼山）＝行唔通，**未 call Gemini／BRouter 就彈對話**：「你個計劃行唔通 wor」＋同陸塊官方替代營地（由 gazetteer 計，唔係手揀）＋「照計」override。單離島行程合法。
+- 只挑戰明顯矛盾，唔發明約束；唔肯定就照計俾引擎裁決。引擎貼路／跨海／日照 gate 仍然係最後硬閘（LLM 預檢唔係安全閘）。
+
+### 識講嘢（對話協議＋multi-turn）
+- GEN_RULES 輸出協議：`{"verdict":"ok","say":"…","plan":{…}}` 或 `{"verdict":"infeasible/clarify","say","ask","suggest":[{"camp","why"}],"options":[…]}`。`normalizeLeaderEnvelope` 兼容 legacy top-level plan。
+- `leaderTurn` multi-turn `contents`（user／model 交替）＋對話面板（chatThread＋選項 chips＋輸入框）。plan→finalize（沿用 3.23 護欄）；ask→對話。format-error 有界重試（≤2）；山頂起終點一次修正（leaderTrigRetried）。
+- 「💬 同領隊傾」掣：將真實結果帶入對話，engine 失敗／想微調時同領隊傾。
+
+### 識上網（search＋model 升級）
+- `geminiGenerate` 開 `google_search`＋`url_context`；tools 唔支援自動 fallback 無 tools（兼容 Canvas 攔截）。model `gemini-2.0-flash`（已退役）→`gemini-2.5-flash`。
+- 保留 text output＋extractJSON（唔用 responseMimeType，避免同 grounding 撞——structured output 會清空 grounding metadata）。grounding 來源 URL 顯示喺對話（📎 資料來源）。
+- 分工：LLM 上網搵真實路線／徑口／交通；DTR 核實所有地名／座標／交通站，真實距離／時間以引擎為準。
+
+### 識抄真實路線（GPX import）
+- `gpx.ts`（MCP）＋canvas inline `parseGpxJS／douglasPeuckerJS／simplifyTrackJS／gpxToSkeletonJS`：deterministic parse trkpt/rtept/wpt→HK 過濾→DP 簡化≤20 CP→start/cp/finish 骨架。
+- Canvas「📥 抄路線（GPX）」：貼 XML／URL→「匯入做路線骨架」（直接 confirm→計路）或「交 AI 按呢條路線改」（GPX 做骨架＋用戶營地／目標→leaderTurn）。MCP `import_gpx`（gpx／url／route）。
+- 座標唔經 LLM 把口（避免 transcription 錯）；抄返嚟只係骨架，真實數字以引擎貼路為準，gate 照樣把關；來源 attribution（ODbL share-alike）。
+
+### 驗證網（LLM 只係提議，DTR 先係裁判）
+LLM 搵錯／抄錯→gazetteer（營地只收官方）／BRouter 貼路（CP 離網→fail）／跨海 gate／日照 gate 照樣捉到→修理／問用戶／誠實不合格。LLM 永遠冇得講大話。
+
+### 實作
+- canvas-app.html v3.24：landmass＋GPX＋envelope helper block；buildLeaderSpec（注入陸塊標籤）；runAiPlan→preflight＋leaderTurn；finalizeLeaderPlan；chatPanel／gpxPanel＋CSS＋listeners；geminiGenerate（search/url_context/model）；GEN_RULES 輸出協議＋預檢＋上網＋抄路線。
+- mcp/core/landmass.ts＋gpx.ts；places.ts +landmass/district；orchestrator preflight→needs_input；server v3.24.0 +preflight_camps/import_gpx（20 tools），leader_principles 升級。
+- 修復 latent bug：callGemini 驗證接受 pick response（detour-pick 路徑之前會 throw）。
+
+### 驗證
+BUILD_OK＋slim 全綠；**101/101**（gate9+contract11+embed15+gazetteer34+MCP4+session3+api3+transport5+canvas_transport4+landmass5+gpx4+canvas_leader4）。

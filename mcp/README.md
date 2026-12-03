@@ -14,12 +14,14 @@ Agent（Claude Desktop／任何 MCP client）config 指去 `npm run mcp` 即可�
 | Tool | 作用 |
 |---|---|
 | `plan_hike` | **一句話→真實 plan**。agent 只解析句子做 requirements（camps/start/finish/targetKm），server 做晒策劃＋BRouter 計數＋繞路＋每日路程表＋誠實報告＋GeoJSON＋hm20c template |
-| `resolve_place` | 官方／已核實座標（永不 AI 估）；名稱正規化跟 Canvas 3.20 |
-| `list_campsites` | 全部 AFCD 官方營地 |
+| `resolve_place` | 官方／已核實座標（永不 AI 估）；名稱正規化跟 Canvas 3.20；營地另回 landmass／district |
+| `list_campsites` | 全部 AFCD 官方營地，連 landmass／district（相連兩晚必須同一連接陸塊） |
+| `preflight_camps` | **識預判**：一組營地未計路就判斷係咪同一連接陸塊；隔海（西貢＋大嶼山）→needs_input＋blockers＋同陸塊官方替代 |
+| `import_gpx` | **識抄真實路線**：食 GPX（XML／URL）→deterministic parse＋Douglas-Peucker 簡化做 CP 骨架→可即時 BRouter 貼路驗證。座標唔經 LLM 把口 |
 | `plan_route` | 真實 BRouter hiking-mountain legs＋snapped |
 | `transport_near` | **Reverse query**：營地＋目標里數→反查邊個官方交通站（巴士／小巴／鐵路）真實山徑距≈X km（領隊反過來想 D1/D3 端點） |
 | `daylight_window` | 某日香港日照窗口（日出起步／日落前 buffer 到營）——時間硬條件 |
-| `leader_principles` | 領隊操作系統（reverse day-budget／日照硬閘／兩階段路程表／只守用戶約束／報告一致） |
+| `leader_principles` | 領隊操作系統（3.24 識預判／識講嘢／識上網／識抄路線＋reverse day-budget／日照硬閘／兩階段路程表／只守用戶約束／報告一致） |
 
 ## 核心 reuse（單一真相源）
 - `mcp/core/orchestrator.ts` 复用 `src/services/routeAnalysis.ts`（analyzeRoute，純函數）→ 數字同路線 A 絕對對齊。
@@ -45,6 +47,15 @@ Agent（Claude Desktop／任何 MCP client）config 指去 `npm run mcp` 即可�
 { "mcpServers": { "drawtheroute": { "type": "streamable-http", "url": "https://drawtheroute-yd8p.vercel.app/api/mcp" } } }
 ```
 - 路線 A（Canvas／web，唔使 agent）：`https://drawtheroute-yd8p.vercel.app`。
+
+## Phase 3.24 — 領隊 agent 升級（識預判／識講嘢／識上網／識抄真實路線）
+盲點：一直當 Gemini 係「一次性 JSON 產生器」，但佢本質係識對話、識上網、識研究嘅 LLM。呢個 phase 放返佢把口＋俾佢工具，DTR 做驗證網。
+- **識預判（Phase 0）**：由 AFCD 官方 siteId prefix 推導陸塊（SKW/SKE/MOS/PC/PSL/SM/TL/TMS＝新界相連；LN/LS＝大嶼山；PCE/TLF＝離島）。相連兩晚營地隔海（西貢＋大嶼山）＝行唔通，**未 call BRouter 就回 `needs_input`＋blockers＋同陸塊官方替代**（`preflight_camps`／orchestrator 自動）。只挑戰明顯矛盾，唔發明約束；單離島行程合法。
+- **識講嘢**：`plan_hike` 跨陸塊回 `status=needs_input`，agent 收到要**問返用戶**，唔好夾硬計、唔好靜靜雞換營地。`leader_principles` 加「卡住就問、唔好估」。
+- **識上網**：Canvas `callGemini` 開 `google_search`＋`url_context`，model 升級 `gemini-2.5-flash`（2.0-flash 已退役）；保留 text output＋extractJSON（唔用 responseMimeType，避免同 grounding 撞）。MCP agent 自帶 search；所有地名／座標／交通站必須通過 DTR 核實。
+- **識抄真實路線**：`import_gpx`（Canvas＋MCP）食 GPX→deterministic parse＋簡化→DTR 貼路＋真實數字＋gate 驗證。LLM 只負責搵路線，座標唔經 LLM 把口（避免 transcription 錯）。抄返嚟只係骨架，來源要 attribution。
+- **驗證網不變**：LLM 搵錯／抄錯→gazetteer（營地）／BRouter 貼路（CP）／跨海 gate／日照 gate 照樣捉到，誠實不合格。LLM 只係提議，DTR 先係裁判。
+- 驗證：BUILD_OK＋slim 全綠；**101/101**（+landmass5＋gpx4＋canvas_leader4＋api1）。
 
 ## Phase 3.23 — 領隊操作系統（官方運輸網絡＋reverse day-budget＋日照硬閘＋兩階段路程表）
 - **官方運輸網絡**：1402 個交通站（巴士＋專線小巴＋鐵路，運輸署／巴士公司開放數據），唔再係 5 個手砌徑口。Gemini 唔再困死北潭涌——全港真實乘車點睇得見。

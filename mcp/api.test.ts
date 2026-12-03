@@ -15,10 +15,23 @@ function serve(): Promise<{ url: string; close: () => void }> {
 }
 const post = (url: string, body: unknown) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify(body) }).then(r => r.json());
 
-test('Vercel api/mcp handler：POST tools/list 回 16 tools', async () => {
+test('Vercel api/mcp handler：POST tools/list 回 20 tools（3.24 加 preflight_camps＋import_gpx）', async () => {
   const s = await serve();
   const j: any = await post(s.url, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
-  assert.ok((j.result.tools || []).length >= 16);
+  assert.ok((j.result.tools || []).length >= 20);
+  const names = (j.result.tools || []).map((t: any) => t.name);
+  assert.ok(names.includes('preflight_camps') && names.includes('import_gpx'));
+  s.close();
+});
+
+test('Vercel api/mcp handler：import_gpx parse＋preflight_camps 跨陸塊 needs_input', async () => {
+  const s = await serve();
+  const gpx = '<gpx><trk><trkseg><trkpt lat="22.40" lon="114.32"/><trkpt lat="22.41" lon="114.33"/><trkpt lat="22.42" lon="114.34"/></trkseg></trk></gpx>';
+  const j: any = await post(s.url, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'import_gpx', arguments: { gpx } } });
+  assert.ok(j.result.content[0].text.includes('GPX 起點'), 'import_gpx 回骨架');
+  const p: any = await post(s.url, { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'preflight_camps', arguments: { camps: ['猴塘溪營地', '南山營地'] } } });
+  assert.ok(p.result.content[0].text.includes('"ok": false'), '跨陸塊 preflight block');
+  assert.ok(p.result.content[0].text.includes('大灘營地'), '回同陸塊替代');
   s.close();
 });
 

@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "tsx scripts/crosssection.test.mjs && node --test scripts/store_gate_verify.test.mjs && tsx --test scripts/bridge_contract.test.mjs && tsx --test --test-force-exit scripts/bridge_embed.test.mjs && node --test scripts/canvas_gazetteer.test.mjs && tsx --test mcp/mcp.test.ts && tsx --test mcp/session.test.ts && tsx --test mcp/api.test.ts && tsx --test mcp/transport.test.ts && node --test scripts/canvas_transport.test.mjs",
+    "test": "tsx scripts/crosssection.test.mjs && node --test scripts/store_gate_verify.test.mjs && tsx --test scripts/bridge_contract.test.mjs && tsx --test --test-force-exit scripts/bridge_embed.test.mjs && node --test scripts/canvas_gazetteer.test.mjs && tsx --test mcp/mcp.test.ts && tsx --test mcp/session.test.ts && tsx --test mcp/api.test.ts && tsx --test mcp/transport.test.ts && node --test scripts/canvas_transport.test.mjs && tsx --test mcp/landmass.test.ts && tsx --test mcp/gpx.test.ts && node --test scripts/canvas_leader.test.mjs",
     "mcp": "tsx mcp/server.ts",
     "mcp:http": "tsx mcp/http.ts",
     "extract:official": "node scripts/extract_official.mjs",

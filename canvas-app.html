@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DrawTheRoute 遠足助手 v3.23 — Gemini Canvas</title>
+<title>DrawTheRoute 遠足助手 v3.24 — Gemini Canvas</title>
 <!--
   DrawTheRoute 遠足助手（Phase 3.3 · 成員畫面 · 表格優先）
   ★ 貼入 Google Gemini Canvas 使用。
@@ -75,6 +75,15 @@
   .confirm .coords{font-family:ui-monospace,monospace;font-size:11.5px;color:var(--muted)}
   .confirm .actions{display:flex;gap:8px;margin-top:10px}
   .hidden{display:none}
+  .chatthread{display:flex;flex-direction:column;gap:8px;max-height:340px;overflow-y:auto;margin:8px 0}
+  .chatmsg{font-size:13px;padding:8px 12px;border-radius:10px;white-space:pre-wrap;line-height:1.55}
+  .chatmsg.leader{background:var(--green-bg);color:var(--green-d)}
+  .chatmsg.user{background:#eef2ff;color:var(--blue);align-self:flex-end;max-width:85%}
+  .chatmsg.sources{background:var(--card);color:var(--muted);font-size:11px;border:1px dashed var(--line)}
+  .chatmsg.sources a{color:var(--blue);word-break:break-all}
+  .chatinputrow{display:flex;gap:8px;margin-top:8px;align-items:flex-end}
+  .chatinputrow textarea{flex:1}
+  #gpxInput{width:100%;font-family:ui-monospace,monospace;font-size:12px}
   .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-top:6px}
   .stat{background:var(--green-bg);border-radius:10px;padding:8px 10px;text-align:center}
   .stat .v{font-size:18px;font-weight:700;color:var(--green-d)}
@@ -104,7 +113,7 @@
 <header>
   <span class="logo">🥾</span>
   <div>
-    <h1>DrawTheRoute 遠足助手 <span class="ver">v3.23</span></h1>
+    <h1>DrawTheRoute 遠足助手 <span class="ver">v3.24</span></h1>
     <div class="sub">填表格（可留空由 AI 補位／自由發揮），真實地圖即刻畫出路線</div>
   </div>
   <div class="spacer"></div>
@@ -139,11 +148,34 @@
     <label class="opt"><input type="checkbox" id="autoRefine" checked> 距離／爬升唔達標時自動叫 AI 繞路</label>
     <button class="btn ghost hidden" id="btnStopRefine" style="padding:5px 10px;font-size:12px">停止自動調整</button>
     <button class="btn ghost hidden" id="btnNotesAdjust" style="padding:5px 10px;font-size:12px">✨ AI 按其他要求調整</button>
+    <button class="btn ghost" id="btnGpxToggle" style="padding:5px 10px;font-size:12px">📥 抄路線（GPX）</button>
+    <button class="btn ghost hidden" id="btnLeaderChat" style="padding:5px 10px;font-size:12px">💬 同領隊傾</button>
   </div>
   <div class="formhint">填咗嘅地點必須喺地點表入面（打名會有建議）。<b>起點／終點留空 → AI 按你填咗嘅其他資料去揀；全部留空 → AI 自由發揮</b>（都係用地點表，唔會塞晒所有營地）。起終點都填咗就先至用純表格生成。調整次數 0 = 唔自動繞路；達標會即刻停。<br>「其他要求」（例如唔行樓梯、少啲上落）會喺 AI 調整時盡量配合：優先揀低海拔／沿海中途點。但引擎沿真實山徑貼路，<b>唔保證完全冇樓梯</b>；請核對結果嘅爬升數字，出发前由領隊確認。</div>
 </div>
 
 <main>
+  <div class="panel hidden" id="chatPanel">
+    <h3>💬 領隊對話（識問／識解釋／識上網搵資料） <button class="btn ghost" id="btnChatClose" style="padding:4px 10px;font-size:12px">✕ 收起</button></h3>
+    <div id="chatThread" class="chatthread"></div>
+    <div id="chatOptions" class="chips"></div>
+    <div class="chatinputrow">
+      <textarea id="chatInput" rows="2" placeholder="回覆領隊／講你想點改…（例如：第二晚改大灘營地）"></textarea>
+      <button class="btn primary" id="btnChatSend">送出</button>
+    </div>
+  </div>
+
+  <div class="panel hidden" id="gpxPanel">
+    <h3>📥 抄真實路線（GPX）— DTR parse＋簡化＋貼路驗證，座標唔經 AI</h3>
+    <textarea id="gpxInput" rows="4" placeholder="貼 GPX XML，或一個 GPX URL（例如 GitHub raw／行山路線網）。DTR 會 parse＋簡化＋貼路，真實數字以引擎為準。"></textarea>
+    <div class="actions" style="margin-top:8px">
+      <button class="btn primary" id="btnGpxImport">📥 匯入做路線骨架</button>
+      <button class="btn ghost" id="btnGpxToAi">🤖 交 AI 按呢條路線改</button>
+      <button class="btn ghost" id="btnGpxClose">✕ 收起</button>
+    </div>
+    <div class="muted" style="margin-top:6px">抄返嚟嘅路線只係骨架；真實距離／爬升以引擎貼路為準，跨海／離網／日照 gate 照樣把關。請保留來源 attribution（ODbL 數據要 share-alike）。</div>
+  </div>
+
   <div class="panel hidden" id="confirmPanel">
     <h3>📋 確認路線計劃（座標來自已核實地點表）</h3>
     <div class="status ok" id="confirmWarn">✓ 以下座標全部來自 AFCD 官方／已核實地點表，唔係 AI 估計。計路後你仍可喺地圖拖曳微調。</div>
@@ -307,6 +339,69 @@ function sunTimesJS(dateISO){
 }
 function hhmmJS(min){const m=((Math.round(min)%1440)+1440)%1440;return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');}
 function daylightWindowJS(opts){opts=opts||{};const st=sunTimesJS(opts.date);const buffer=opts.bufferMin==null?60:opts.bufferMin;const start=opts.startMin==null?st.sunriseMin:opts.startMin;const end=st.sunsetMin-buffer;return {startMin:start,endMin:end,availableMin:Math.max(0,end-start),sunriseMin:st.sunriseMin,sunsetMin:st.sunsetMin,bufferMin:buffer};}
+/* ═══════════════ Phase 3.24：領隊 agent 升級——陸塊預檢＋GPX 抄路線＋對話協議 ═══════════════ */
+const LANDMASS_ZH={mainland:'新界（山徑相連）',lantau:'大嶼山',tungpingchau:'東平洲（離島・要坐船）',tunglungchau:'東龍洲（離島・要坐船）'};
+const LANDMASS_BY_PREFIX={LN:'lantau',LS:'lantau',PCE:'tungpingchau',TLF:'tunglungchau'};
+const DISTRICT_ZH={LN:'大嶼山北',LS:'大嶼山南',MOS:'馬鞍山',PC:'船灣',PCE:'東平洲',PSL:'八仙嶺',SKE:'西貢東',SKW:'西貢西',SM:'城門',TL:'大欖',TLF:'東龍洲',TMS:'大帽山'};
+function landmassOfSiteId(siteId){const p=String(siteId||'').split('/')[0];return LANDMASS_BY_PREFIX[p]||'mainland';}
+function districtOfSiteId(siteId){const p=String(siteId||'').split('/')[0];return DISTRICT_ZH[p]||p;}
+function campLandmassJS(name){const n=String(name||'').trim(),base=n.replace(/營地$/,'');const c=GAZETTEER.find(g=>g.kind==='campsite'&&(g.name===n||g.name.replace(/營地$/,'')===base));return c?landmassOfSiteId(c.siteId):null;}
+/* 預檢：相連營地必須同一連接陸塊；隔海→blockers＋同陸塊官方替代（由 gazetteer 計，唔係手揀）。單離島行程合法。 */
+function preflightCampsJS(campNames){
+  const camps=campNames.map(n=>{const base=String(n||'').trim().replace(/營地$/,'');return GAZETTEER.find(g=>g.kind==='campsite'&&(g.name===n||g.name.replace(/營地$/,'')===base));}).filter(Boolean)
+    .map(c=>({name:c.name,landmass:landmassOfSiteId(c.siteId),district:districtOfSiteId(c.siteId),lat:c.lat,lon:c.lon}));
+  const listed=camps.map(c=>({name:c.name,landmass:c.landmass,district:c.district}));
+  if(camps.length<2) return {ok:true,blockers:[],suggestions:[],offending:[],anchorLandmass:camps[0]&&camps[0].landmass,camps:listed};
+  const masses=[...new Set(camps.map(c=>c.landmass))];
+  if(masses.length<=1) return {ok:true,blockers:[],suggestions:[],offending:[],anchorLandmass:camps[0].landmass,camps:listed};
+  const anchor=camps[0].landmass, offending=camps.filter(c=>c.landmass!==anchor);
+  const blockers=offending.map(c=>c.name+'（'+(LANDMASS_ZH[c.landmass]||c.landmass)+'）同 '+camps[0].name+'（'+(LANDMASS_ZH[anchor]||anchor)+'）隔住海，山徑網絡唔連接——唔可以將船程當行山');
+  const chosen=new Set(camps.map(c=>c.name));
+  const anchorCamps=GAZETTEER.filter(g=>g.kind==='campsite'&&landmassOfSiteId(g.siteId)===anchor&&!chosen.has(g.name));
+  const ranked=anchorCamps.map(g=>({g,d:haversineM(camps[0],g)})).sort((a,b)=>a.d-b.d).slice(0,4);
+  const suggestions=ranked.map(x=>({camp:x.g.name,landmass:LANDMASS_ZH[anchor]||anchor,district:districtOfSiteId(x.g.siteId),why:'同喺'+(LANDMASS_ZH[anchor]||anchor)+'，山徑相連'}));
+  return {ok:false,blockers,suggestions,offending:offending.map(c=>c.name),anchorLandmass:anchor,camps:listed};
+}
+/* GPX 抄路線：deterministic parse＋Douglas-Peucker 簡化；座標唔經 LLM 把口。 */
+function parseGpxJS(xml){
+  const pts=[];const re=/<(trkpt|rtept|wpt)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/g;let m;
+  const attr=(s,k)=>{const a=s.match(new RegExp(k+'\\s*=\\s*["\']([^"\']+)["\']'));return a?a[1]:null;};
+  while((m=re.exec(String(xml||'')))!==null){
+    const attrs=m[2]||'',inner=m[3]||'';const lat=parseFloat(attr(attrs,'lat')||''),lon=parseFloat(attr(attrs,'lon')||'');
+    if(!Number.isFinite(lat)||!Number.isFinite(lon)) continue;
+    const eleM=inner.match(/<ele>\s*([-\d.]+)\s*<\/ele>/),nameM=inner.match(/<name>\s*([\s\S]*?)\s*<\/name>/);
+    pts.push({lat,lon,ele:eleM?parseFloat(eleM[1]):undefined,name:nameM?nameM[1].trim():undefined});
+  }
+  return pts;
+}
+function perpDegJS(p,a,b){const dx=b.lon-a.lon,dy=b.lat-a.lat,L2=dx*dx+dy*dy;let t=L2?((p.lon-a.lon)*dx+(p.lat-a.lat)*dy)/L2:0;t=Math.max(0,Math.min(1,t));const cx=a.lon+t*dx,cy=a.lat+t*dy;const ddx=(p.lon-cx)*Math.cos(p.lat*Math.PI/180),ddy=p.lat-cy;return Math.sqrt(ddx*ddx+ddy*ddy);}
+function douglasPeuckerJS(pts,eps){
+  if(pts.length<3) return pts.slice();
+  let maxD=0,idx=0;for(let i=1;i<pts.length-1;i++){const d=perpDegJS(pts[i],pts[0],pts[pts.length-1]);if(d>maxD){maxD=d;idx=i;}}
+  if(maxD>eps){const left=douglasPeuckerJS(pts.slice(0,idx+1),eps),right=douglasPeuckerJS(pts.slice(idx),eps);return left.slice(0,-1).concat(right);}
+  return [pts[0],pts[pts.length-1]];
+}
+function simplifyTrackJS(pts,maxPoints){
+  maxPoints=maxPoints||20;if(pts.length<=maxPoints) return pts.slice();
+  let eps=0.0001,out=douglasPeuckerJS(pts,eps);
+  while(out.length>maxPoints&&eps<2){eps*=2;out=douglasPeuckerJS(pts,eps);}
+  if(out.length>maxPoints){const s=[];for(let i=0;i<maxPoints;i++)s.push(out[Math.round(i*(out.length-1)/(maxPoints-1))]);out=s;}
+  return out;
+}
+function gpxToSkeletonJS(xml,maxPoints){
+  const all=parseGpxJS(xml);const hk=all.filter(p=>p.lat>=HK_BOUNDS.latMin&&p.lat<=HK_BOUNDS.latMax&&p.lon>=HK_BOUNDS.lonMin&&p.lon<=HK_BOUNDS.lonMax);
+  const nameM=String(xml||'').match(/<trk>\s*<name>\s*([\s\S]*?)\s*<\/name>/)||String(xml||'').match(/<metadata>\s*<name>\s*([\s\S]*?)\s*<\/name>/);
+  const simp=simplifyTrackJS(hk,maxPoints||20);
+  const points=simp.map((p,i)=>({lat:+p.lat.toFixed(6),lon:+p.lon.toFixed(6),label:p.name||(i===0?'GPX 起點':i===simp.length-1?'GPX 終點':'GPX CP'+i)}));
+  return {points,originalCount:all.length,keptCount:points.length,outOfHK:all.length-hk.length,name:nameM?nameM[1].trim():undefined};
+}
+/* 對話協議：領隊可以「講嘢／問」（verdict=clarify/infeasible＋say/ask/suggest）或者「出 plan」（verdict=ok＋plan）。 */
+function normalizeLeaderEnvelope(j){
+  if(!j||typeof j!=='object') return {verdict:'error',say:'',ask:'',options:[],suggest:[],plan:null,report:''};
+  if(j.start&&Array.isArray(j.waypoints)) return {verdict:'ok',plan:j,say:j.report||'',ask:'',options:[],suggest:[],report:j.report||''};
+  const plan=j.plan||null;
+  return {verdict:j.verdict||(plan?'ok':'clarify'),say:j.say||'',ask:j.ask||'',options:Array.isArray(j.options)?j.options:[],suggest:Array.isArray(j.suggest)?j.suggest:[],plan,report:(plan&&plan.report)||j.report||''};
+}
 /* ═══════════════ Phase 3.14：MGRS／UTM → WGS84 ＋ 用戶指定 CP 解析 ═══════════════ */
 const UTM_A=6378137, UTM_F=1/298.257223563, UTM_E2=UTM_F*(2-UTM_F), UTM_EP2=UTM_E2/(1-UTM_E2), UTM_K0=0.9996, RAD=Math.PI/180;
 function utmToLatLon(zone,easting,northing,south){
@@ -473,6 +568,7 @@ window.addEventListener('message',e=>{
     if(routeTimer){ clearTimeout(routeTimer); routeTimer=null; }
     pendingId=null; lastResult=d.result; renderResult(d.result); refreshBusy();
     $('btnNotesAdjust').classList.remove('hidden');
+    $('btnLeaderChat').classList.remove('hidden');
     if(autoClean(d.result)) return;   // 確定性清理中：重新計路，snapshot 等乾淨結果
     maybeRefine(d.result);
     // 只喺「 settles 」先截圖：若仍會 refine／options／計路，唔好截中間舊圖（避免卡舊圖）
@@ -610,6 +706,12 @@ function runPlan(){
   if(!startName||!finishName){ void runAiPlan(); return; }
   const built=buildPlanFromForm();
   if(built.error){ setStatus('bad',built.error); return; }
+  /* Phase 3.24 預檢：純表格路徑都守陸塊（隔海營地→對話，唔使計）。 */
+  if(!leaderSkipPreflight&&built.campLabels.length>=2){
+    const pre=preflightCampsJS(built.campLabels);
+    if(!pre.ok){ const b=buildLeaderSpec(); leaderForm=b.form; leaderSpec=b.spec; showPreflightBlock(pre,b.spec); return; }
+  }
+  leaderSkipPreflight=false;
   fixedLabels=built.fixedLabels; fixedCamps=built.campLabels;
   refineRound=0; stopRefine=false; lastResult=null; cleanDrops=0; cleanRemoved=new Set();
   resetStaleUi();
@@ -629,7 +731,11 @@ function skeletonFromPlan(plan){
   return {fixedLabels:[plan.start.label,...camps,fin], campLabels:camps};
 }
 /* 留空起終點（或全部留空）→ AI 按用戶填咗嘅資料生成完整計劃 */
-async function runAiPlan(){
+/* ═══════════════ Phase 3.24：領隊對話（識講嘢／識預判／識上網） ═══════════════ */
+let leaderContents=[], leaderRound=0, leaderTrigRetried=false, leaderSpec='', leaderForm=null, leaderAwaiting=false, leaderSkipPreflight=false, leaderFormatRetries=0;
+const LEADER_MAX_ROUNDS=6;
+/* 由表格建 spec（runAiPlan＋gpxToAi 共用）；注入陸塊標籤＋交通候選＋日照窗口。 */
+function buildLeaderSpec(){
   const startName=$('fStart').value.trim();
   const finishName=$('fFinish').value.trim();
   const camps=[...document.querySelectorAll('#dayRows .dayCamp')].map(i=>i.value.trim()).filter(Boolean);
@@ -637,76 +743,200 @@ async function runAiPlan(){
   if(startName&&!findPlace(startName)) problems.push(startName);
   if(finishName&&!findPlace(finishName)) problems.push(finishName);
   camps.forEach(c=>{ const p=findPlace(c); if(!p) problems.push(c); else if(p.kind!=='campsite') problems.push(c+'（過夜必須係 AFCD 官方營地）'); });
-  if(problems.length){ setStatus('bad','以下地點唔喺已核實地點表：'+problems.join('、')+'。請用建議嘅名，或者留空由 AI 揀。'); return; }
-  const uc=parseUserCps(); if(uc.errors.length){ setStatus('bad','指定 CP 格式錯誤：'+uc.errors.join('、')); return; } userCps=uc.cps;
-  const target=parseFloat($('fTarget').value);
-  const tol=parseFloat($('fTol').value);
-  const maxH=parseFloat($('fMaxH').value);
-  const maxAsc=parseFloat($('fMaxAscent').value);
+  const uc=parseUserCps(); uc.errors.forEach(e=>problems.push(e));
+  const target=parseFloat($('fTarget').value), tol=parseFloat($('fTol').value), maxH=parseFloat($('fMaxH').value), maxAsc=parseFloat($('fMaxAscent').value);
   let spec='用戶已填資料：\n';
   spec+='- 目標總距離：'+(Number.isFinite(target)&&target>0?target+' km':'留空（由你建議）')+'\n';
   spec+='- 起點：'+(startName||'留空（由你揀）')+'\n';
   spec+='- 終點：'+(finishName||'留空（由你揀）')+'\n';
   spec+='- 每日營地：'+(camps.length?camps.map((c,i)=>'第'+(i+1)+'日 '+c).join('，'):'留空（由你揀，可一日或多日）')+'\n';
-  /* Phase 3.23：注入官方交通站候選（reverse day-budget 用）＋日照窗口。AI 從真實官方站揀，唔好估。 */
+  if(camps.length){ spec+='- 營地陸塊（官方 siteId 推導）：'+camps.map(c=>{const lm=campLandmassJS(c);return c+'='+(lm?(LANDMASS_ZH[lm]||lm):'未知');}).join('；')+'。相連兩晚必須同一連接陸塊；隔海＝行唔通，要即刻向用戶提出。\n'; }
   if(camps.length){
     const firstP=findPlace(camps[0]), lastP=findPlace(camps[camps.length-1]);
     if(firstP){ const near=transportNearPoint(firstP.lat,firstP.lon,15).slice(0,12); if(near.length) spec+='- 第一日營地 '+camps[0]+' 附近官方交通站候選（D1 反查用；直線距只係下限，真實山徑距以引擎為準）：'+near.map(fmtTransportStop).join('；')+'\n'; }
     if(lastP){ const near=transportNearPoint(lastP.lat,lastP.lon,15).slice(0,12); if(near.length) spec+='- 最後日營地 '+camps[camps.length-1]+' 附近官方交通站候選（D'+(camps.length+1)+' 反查用）：'+near.map(fmtTransportStop).join('；')+'\n'; }
   }
   { const w=daylightWindowJS({}); spec+='- 日照窗口（今日）：'+hhmmJS(w.startMin)+' 日出起步 → '+hhmmJS(w.endMin)+' 前到營（日落 '+hhmmJS(w.sunsetMin)+' − '+w.bufferMin+' 分鐘 buffer）；每日純步行時間须 ≤ '+w.availableMin+' 分鐘。全程負重自攜。\n'; }
-  if(userCps.length) spec+='- 用戶指定畫路 CP（導師指定，鎖死：必須全部保留、按此順序、用呢個座標，唔准改／移除）：'+userCps.map(c=>c.label+' ('+c.lat.toFixed(5)+','+c.lon.toFixed(5)+')').join('，')+'\n';
+  if(uc.cps.length) spec+='- 用戶指定畫路 CP（導師指定，鎖死：必須全部保留、按此順序、用呢個座標，唔准改／移除）：'+uc.cps.map(c=>c.label+' ('+c.lat.toFixed(5)+','+c.lon.toFixed(5)+')').join('，')+'\n';
   if(Number.isFinite(maxH)&&maxH>0) spec+='- 每日最多行走：'+maxH+' 小時\n';
   if(Number.isFinite(maxAsc)&&maxAsc>0) spec+='- 每日最多爬升：'+maxAsc+' m\n';
   const n=notes(); if(n) spec+='- 其他要求：'+n+'\n';
   spec+='請生成完整 JSON 計劃。用戶已填嘅必須保留；留空嘅由你合理揀選。全部留空就自由發揮揀一條合理路線（唔好塞晒所有營地）。';
-  setStatus('info','AI 按你填咗嘅資料規劃中…');
-  $('btnPlan').disabled=true;
+  return {spec, problems, userCps:uc.cps, form:{startName,finishName,camps,target,tol,maxH,maxAsc}};
+}
+async function runAiPlan(){
+  const built=buildLeaderSpec();
+  if(built.problems.length){ setStatus('bad','以下地點唔喺已核實地點表：'+built.problems.join('、')+'。請用建議嘅名，或者留空由 AI 揀。'); return; }
+  userCps=built.userCps; leaderForm=built.form; leaderSpec=built.spec;
+  /* Phase 3.24 預檢（識預判）：營地跨陸塊→即刻對話，唔使 call Gemini／BRouter。 */
+  if(!leaderSkipPreflight&&built.form.camps.length>=2){
+    const pre=preflightCampsJS(built.form.camps);
+    if(!pre.ok){ showPreflightBlock(pre, built.spec); return; }
+  }
+  leaderSkipPreflight=false;
+  leaderContents=[{role:'user',parts:[{text:GEN_RULES+'\n\n'+built.spec}]}];
+  leaderRound=0; leaderTrigRetried=false; leaderFormatRetries=0;
+  await leaderTurn();
+}
+/* 領隊對話 turn：multi-turn＋search；回 plan→finalize，回 ask→對話面板。 */
+async function leaderTurn(){
+  aiBusy=true; refreshBusy();
+  setStatus('info','領隊諗緊'+(leaderRound>0?'（對話第 '+(leaderRound+1)+' 輪）':'')+'…');
+  if(leaderRound>=LEADER_MAX_ROUNDS){ leaderContents.push({role:'user',parts:[{text:'已傾咗 '+leaderRound+' 輪，請盡量收斂：而家出一個 best-effort plan（verdict=ok＋plan）；真係唔得就誠實 verdict=infeasible＋say，唔好再無限問。'}]}); }
   try{
-    let np=null, plan=null, unresolved=[];
-    for(let attempt=0; attempt<2; attempt++){
-      np=await callGemini(spec, GEN_RULES);
-      const r=resolveNamePlan(np); plan=r.plan; unresolved=r.unresolved;
-      if(unresolved.length){ setStatus('bad','AI 揀咗未收录地点：'+unresolved.join('、')+'。請再試。'); return; }
-      if(1+(plan.waypoints||[]).length>24){ setStatus('bad','AI 計劃太多點（>24），請再試。'); return; }
-      // 山頂／三角網測站起終點把關：AI 自己揀（用戶留空）先至自動修正一次；用戶明確填咗就尊重
-      const finW=(plan.waypoints||[]).filter(w=>w.role==='finish').pop();
-      const badStart=!startName&&!!findTrigStation(plan.start&&plan.start.label);
-      const badFin=!finishName&&!!(finW&&findTrigStation(finW.label));
-      if((badStart||badFin)&&attempt===0){
-        spec+='- 修正：你上次揀咗山頂／三角網測站做'+(badStart?'起點':'')+(badFin?'終點':'')+'，唔可行（冇交通到）。請改用交通可達嘅徑口／碼頭／巴士站／村／車站旁徑口做起終點；山頂／測站只做中途 CP。\n';
-        setStatus('info','AI 揀咗山頂／測站做起終點，自動要求修正中…');
-        continue;
-      }
-      if(badStart||badFin){ setStatus('bad','AI 仍揀山頂／三角網測站做起終點，唔可行（冇交通）。請自己填返起終點再試。'); return; }
-      break;
+    const {raw,grounding}=await geminiGenerate(leaderContents,{search:true,urlContext:true});
+    leaderContents.push({role:'model',parts:[{text:raw}]});
+    const env=normalizeLeaderEnvelope(extractJSON(raw));
+    if(env.verdict==='error'){
+      if(leaderFormatRetries>=2){ setStatus('warn','領隊輸出格式唔正確。請再試，或者填返起終點自己生成。'); return; }
+      leaderFormatRetries++;
+      leaderContents.push({role:'user',parts:[{text:'輸出格式唔正確。請只輸出 JSON：{"verdict":"ok","plan":{...}} 或 {"verdict":"clarify","say":"...","ask":"...","suggest":[{"camp":"官方營地名","why":"..."}]}。'}]});
+      return await leaderTurn();
     }
-    showReport(np.report);
-    // 用用戶填咗嘅點做固定點，核對 AI 有冇尊重
-    const uf=[]; const uc=[];
-    if(startName) uf.push(findPlace(startName).name);
-    camps.forEach(c=>{ const cn=findPlace(c).name; uf.push(cn); uc.push(cn); });
-    if(finishName) uf.push(findPlace(finishName).name);
-    fixedLabels=uf; fixedCamps=uc;
-    const ferr=checkFixed(np);
-    if(ferr){ setStatus('bad',ferr+'，請再試，或者自己填返起終點。'); return; }
-    // 只鎖用戶「實際填咗」嘅點（uf/uc）；AI 自己揀（用戶留空）嘅起終點／營地唔鎖，
-    // 咁 refine／修理可以自由改佢哋，唔會誤彈「AI 改動咗你指定…」而停止自動調整。
-    // 用戶表格嘅約束係權威，覆蓋 AI 輸出
-    plan.constraints=plan.constraints||{};
-    plan.constraints.targetDistanceToleranceKm=Number.isFinite(tol)&&tol>0?tol:2;
-    if(Number.isFinite(maxH)&&maxH>0) plan.constraints.maxMovingMinutesPerDay=Math.round(maxH*60);
-    if(Number.isFinite(maxAsc)&&maxAsc>0) plan.constraints.maxAscentMPerDay=Math.round(maxAsc);
-    if(Number.isFinite(target)&&target>0) plan.targetTotalKm=target;
-    refineRound=0; stopRefine=false; lastResult=null; cleanDrops=0; cleanRemoved=new Set();
-    resetStaleUi();
-    $('btnNotesAdjust').classList.add('hidden');
-    currentNamePlan=np; originalRequest=describeForm(); pendingPlan=plan;
-    showConfirm(plan);
-    setStatus('info','AI 已生成計劃（留空嘅由 AI 補位），請確認。');
+    if(env.plan&&env.verdict!=='clarify'&&env.verdict!=='infeasible'){ await finalizeLeaderPlan(env.plan, env, grounding); }
+    else{ showLeaderQuestion(env, grounding); }
   }catch(err){
-    setStatus('warn','AI 規劃暫時用唔到（'+err.message+'）。你可以填返起終點自己生成，或者撳「示範路線」。');
-  }finally{ $('btnPlan').disabled=false; }
+    setStatus('warn','領隊暫時用唔到（'+err.message+'）。你可以填返起終點自己生成，或者撳「示範路線」。');
+  }finally{ aiBusy=false; refreshBusy(); }
+}
+/* plan 後處理（沿用 3.23 護欄：resolveNamePlan／山頂閘／checkFixed／約束覆蓋）。 */
+async function finalizeLeaderPlan(np, env, grounding){
+  const {startName,finishName,camps,target,tol,maxH,maxAsc}=leaderForm;
+  const r=resolveNamePlan(np); const plan=r.plan;
+  if(r.unresolved.length){ setStatus('bad','AI 揀咗未收录地点：'+r.unresolved.join('、')+'。請再試。'); return; }
+  if(1+(plan.waypoints||[]).length>24){ setStatus('bad','AI 計劃太多點（>24），請再試。'); return; }
+  const finW=(plan.waypoints||[]).filter(w=>w.role==='finish').pop();
+  const badStart=!startName&&!!findTrigStation(plan.start&&plan.start.label);
+  const badFin=!finishName&&!!(finW&&findTrigStation(finW.label));
+  if((badStart||badFin)&&!leaderTrigRetried){
+    leaderTrigRetried=true;
+    leaderContents.push({role:'user',parts:[{text:'修正：你上次揀咗山頂／三角網測站做'+(badStart?'起點':'')+(badFin?'終點':'')+'，唔可行（冇交通到）。請改用交通可達嘅徑口／碼頭／巴士站／村做起終點；山頂／測站只做中途 CP。請重新輸出 plan。'}]});
+    setStatus('info','AI 揀咗山頂／測站做起終點，自動要求修正中…');
+    return await leaderTurn();
+  }
+  if(badStart||badFin){ setStatus('bad','AI 仍揀山頂／三角網測站做起終點，唔可行（冇交通）。請自己填返起終點再試。'); return; }
+  showReport(env.report||np.report);
+  if(env.say){ chatAdd('leader', escRep(env.say)); }
+  showSources(grounding);
+  const uf=[],uc=[];
+  if(startName) uf.push(findPlace(startName).name);
+  camps.forEach(c=>{ const cn=findPlace(c).name; uf.push(cn); uc.push(cn); });
+  if(finishName) uf.push(findPlace(finishName).name);
+  fixedLabels=uf; fixedCamps=uc;
+  const ferr=checkFixed(np);
+  if(ferr){ setStatus('bad',ferr+'，請再試，或者自己填返起終點。'); return; }
+  plan.constraints=plan.constraints||{};
+  plan.constraints.targetDistanceToleranceKm=Number.isFinite(tol)&&tol>0?tol:2;
+  if(Number.isFinite(maxH)&&maxH>0) plan.constraints.maxMovingMinutesPerDay=Math.round(maxH*60);
+  if(Number.isFinite(maxAsc)&&maxAsc>0) plan.constraints.maxAscentMPerDay=Math.round(maxAsc);
+  if(Number.isFinite(target)&&target>0) plan.targetTotalKm=target;
+  refineRound=0; stopRefine=false; lastResult=null; cleanDrops=0; cleanRemoved=new Set();
+  resetStaleUi();
+  $('btnNotesAdjust').classList.add('hidden');
+  currentNamePlan=np; originalRequest=describeForm(); pendingPlan=plan;
+  hideChat();
+  showConfirm(plan);
+  setStatus('info','AI 已生成計劃（留空嘅由 AI 補位），請確認。');
+}
+/* ── 對話面板 ── */
+function chatAdd(role, html){
+  const t=$('chatThread'); const div=document.createElement('div');
+  div.className='chatmsg '+role;
+  div.innerHTML=(role==='leader'?'🧑️ ':(role==='user'?'🙋 ':''))+html;
+  t.appendChild(div); t.scrollTop=t.scrollHeight;
+  $('chatPanel').classList.remove('hidden');
+}
+function showSources(grounding){
+  if(!grounding) return;
+  const chunks=grounding.groundingChunks||grounding.grounding_chunks||[];
+  const urls=chunks.map(c=>(c.web&&(c.web.uri||c.web.url))||'').filter(Boolean);
+  const uniq=[...new Set(urls)].slice(0,6);
+  if(uniq.length) chatAdd('sources','📎 資料來源：'+uniq.map(u=>'<a href="'+escRep(u)+'" target="_blank" rel="noopener">'+escRep(u)+'</a>').join('<br>'));
+}
+function renderChatOptions(items){
+  const box=$('chatOptions'); box.innerHTML='';
+  items.forEach(it=>{ const b=document.createElement('button'); b.className='chip'; b.type='button'; b.textContent=it.label; b.addEventListener('click',it.onClick); box.appendChild(b); });
+}
+function showLeaderQuestion(env, grounding){
+  leaderAwaiting=true;
+  const msg=((env.say?env.say+'\n':'')+(env.ask||'')).trim()||'領隊有問題想問你。';
+  chatAdd('leader', escRep(msg));
+  showSources(grounding);
+  const opts=[];
+  (env.options||[]).forEach(o=>opts.push(typeof o==='string'?o:(o.label||o.camp||'')));
+  (env.suggest||[]).forEach(s=>opts.push(typeof s==='string'?s:(s.camp||s.label||'')));
+  renderChatOptions(opts.filter(Boolean).map(label=>({label, onClick:()=>chatSend(label)})));
+  setStatus('info','領隊有問題／需要你話事——請喺下面對話回覆。');
+  $('chatInput').focus();
+}
+function showPreflightBlock(pre, spec){
+  leaderAwaiting=true;
+  $('chatThread').innerHTML='';
+  chatAdd('leader', escRep('你個計劃行唔通 wor——'+pre.blockers.join('；')+'。\n建議改一個營地（同陸塊官方營地，山徑相連）：'));
+  const items=pre.suggestions.map(s=>({label:'改做 '+s.camp+'（'+s.district+'）', onClick:()=>swapOffendingCamp(pre.offending[0], s.camp)}));
+  items.push({label:'照計（我知風險）', onClick:()=>{ leaderSkipPreflight=true; hideChat(); void runAiPlan(); }});
+  renderChatOptions(items);
+  leaderSpec=spec;
+  leaderContents=[{role:'user',parts:[{text:GEN_RULES+'\n\n'+spec+'\n\n[系統預檢] '+pre.blockers.join('；')+'。同陸塊官方替代：'+pre.suggestions.map(s=>s.camp).join('、')+'。用戶想知點改；請俾意見或按替代營地重新策劃。'}]}];
+  leaderRound=0; leaderTrigRetried=false; leaderFormatRetries=0;
+  setStatus('warn','預檢：營地跨陸塊（隔海），計劃行唔通。請揀替代營地，或回覆領隊。');
+}
+function swapOffendingCamp(oldName, newName){
+  const rows=[...document.querySelectorAll('#dayRows .dayCamp')];
+  const row=rows.find(i=>i.value.trim()===oldName);
+  if(row) row.value=newName;
+  hideChat(); void runAiPlan();
+}
+function chatSend(text){
+  text=String(text||'').trim(); if(!text) return;
+  if(!leaderContents.length){ setStatus('warn','冇進行中嘅對話。請先撳「生成計劃」。'); return; }
+  chatAdd('user', escRep(text));
+  leaderContents.push({role:'user',parts:[{text}]});
+  leaderRound++; leaderAwaiting=false; leaderFormatRetries=0;
+  $('chatOptions').innerHTML=''; $('chatInput').value='';
+  void leaderTurn();
+}
+function hideChat(){ $('chatPanel').classList.add('hidden'); leaderAwaiting=false; }
+/* ── GPX 抄路線（識抄真實路線）── */
+async function readGpxInput(){
+  let txt=$('gpxInput').value.trim();
+  if(!txt){ setStatus('warn','請先貼 GPX XML 或 URL。'); return null; }
+  if(/^https?:\/\//i.test(txt)){
+    setStatus('info','fetch GPX 中…');
+    try{ const r=await fetch(txt); if(!r.ok) throw new Error('HTTP '+r.status); txt=await r.text(); }
+    catch(e){ setStatus('warn','fetch GPX URL 失敗（'+e.message+'）。可能係 CORS 限制——請開個 URL，複製 GPX 內容貼上嚟。'); return null; }
+  }
+  return txt;
+}
+async function importGpx(){
+  const xml=await readGpxInput(); if(!xml) return;
+  const sk=gpxToSkeletonJS(xml,20);
+  if(sk.points.length<2){ setStatus('bad','GPX 冇足夠香港範圍內嘅點（可能唔係香港路線）。'); return; }
+  const pts=sk.points;
+  const start={label:pts[0].label,lat:pts[0].lat,lon:pts[0].lon,_source:'GPX 匯入'};
+  const wps=pts.slice(1).map((p,i)=>({id:'gpx'+(i+1),label:p.label,lat:p.lat,lon:p.lon,role:i===pts.length-2?'finish':'cp',_source:'GPX 匯入'}));
+  const plan={days:1,nights:0,targetTotalKm:null,start,waypoints:wps,constraints:{targetDistanceToleranceKm:2}};
+  fixedLabels=[start.label,...wps.map(w=>w.label)]; fixedCamps=[];
+  currentNamePlan={days:1,nights:0,start:{label:start.label},waypoints:wps.map(w=>({id:w.id,label:w.label,role:w.role}))};
+  originalRequest='GPX 匯入路線'+(sk.name?('（'+sk.name+'）'):'')+'（來源請保留 attribution）';
+  refineRound=0; stopRefine=true; lastResult=null; cleanDrops=0; cleanRemoved=new Set();
+  resetStaleUi(); pendingPlan=plan;
+  $('gpxPanel').classList.add('hidden');
+  showConfirm(plan);
+  setStatus('info','GPX 已匯入（'+sk.originalCount+' 點→'+sk.keptCount+' 個 CP'+(sk.outOfHK?'；過濾咗 '+sk.outOfHK+' 個 HK 範圍外點':'')+'）。請確認，引擎會計真實數字＋貼路驗證。');
+}
+async function gpxToAi(){
+  const xml=await readGpxInput(); if(!xml) return;
+  const sk=gpxToSkeletonJS(xml,20);
+  if(sk.points.length<2){ setStatus('bad','GPX 冇足夠香港範圍內嘅點。'); return; }
+  const built=buildLeaderSpec();
+  if(built.problems.length){ setStatus('bad','表格地點有問題：'+built.problems.join('、')); return; }
+  userCps=built.userCps; leaderForm=built.form; leaderSpec=built.spec;
+  const ref='用戶提供咗一條參考 GPX 路線'+(sk.name?('（'+sk.name+'）'):'')+'（'+sk.keptCount+' 個簡化點）：'+sk.points.map(p=>p.label+'('+p.lat+','+p.lon+')').join('；')+'。請以呢條路線做骨架，按用戶嘅營地／日數／目標改，重新輸出 plan。真實距離／爬升以引擎為準；來源要 attribution。';
+  leaderContents=[{role:'user',parts:[{text:GEN_RULES+'\n\n'+ref+'\n\n'+built.spec}]}];
+  leaderRound=0; leaderTrigRetried=false; leaderFormatRetries=0;
+  $('gpxPanel').classList.add('hidden');
+  await leaderTurn();
 }
 /* AI 調整後核對：用戶固定點必須原樣保留（順序＋過夜角色） */
 function checkFixed(np){
@@ -770,20 +1000,39 @@ const PLAN_PRINCIPLES='【遠足策劃原則・你係領隊】呢個係遠足／
 +'13. 全程負重自攜：由頭到尾自己揹裝備，完全唔寄放；所有日子都係負重日，用保守 pace。呢個 app 只管路線＋起終點交通物流（點去／點走＋尾班車提醒）＋日照；水源／逃生／天氣／法律／環線方向交用戶自己處理，唔好替用戶發明呢啲約束。盡量用戶俾資料，冇先至用披露默认。\n';
 const BASE_RULES='你係遠足路線調整助手。第一輪計劃已由用戶表格生成，你只負責按真實距離加減「畫路中途點 CP」。只輸出 JSON，唔好有其他文字。\n'+PLACE_RULES+'\n- 每次最多新增 2 個畫路 CP（role="cp"，用山峰／山坳／路口／海邊點，官方測站／標距柱或網上座標皆可；唔好用營地），要揀地理上順路嘅；太長就移除畫路 CP。';
 /* 生成用：用戶留空起終點（或全部留空）→ AI 按已填資料補位／自由發揮 */
-const GEN_RULES='你係資深遠足導師／領隊，策劃切實可行、合理嘅遠足／遠足營路線。按用戶填咗嘅資料生成完整路線計劃；留空嘅欄位由你按用戶其他資料合理揀選。只輸出 JSON，唔好有其他文字。\n'+PLAN_PRINCIPLES+PLACE_RULES+'\n- 用戶已填嘅起點／終點／營地／目標公里必須尊重；留空嘅由你。全部留空就自由發揮揀一條合理路線（畫路 CP 用山峰／山坳／路口／海邊點，官方測站／標距柱或網上座標皆可，唔好塞晒所有營地，唔好虛構座標；起終點冇預設，唔好預設北潭涌，按用戶資料自由揀全港合適起終點）。';
+const GEN_RULES='你係資深遠足導師／領隊——識預判、識講嘢、識上網、識抄真實路線，唔係填 JSON 機器。按用戶填咗嘅資料策劃切實可行嘅遠足／遠足營路線；留空嘅由你合理揀選。\n'
++'【輸出協議】只輸出 JSON（唔好有其他文字），二選一：\n'
++'(A) 可行／出 plan：{"verdict":"ok","say":"領隊解釋（點揀起終點／骨架／每日預算，一定顯示俾用戶）","plan":{…完整 plan JSON，格式見下…}}\n'
++'(B) 行唔通／要問：{"verdict":"infeasible"或"clarify","say":"點解行唔通／你嘅諗法","ask":"要用戶答嘅問題","suggest":[{"camp":"同陸塊官方營地名","why":"原因"}],"options":["選項A","選項B"]}\n'
++'【預檢】出 plan 之前先用常識判斷：相連兩晚營地隔海（例如西貢＋大嶼山／離島）＝行唔通，唔使計，直接 verdict=infeasible＋建議改一個營地。只挑戰明顯矛盾，唔好發明用戶冇設嘅約束；唔肯定就照出 plan 俾引擎裁決。用戶覆「照計」就照出 plan。\n'
++'【上網】你可以用 google_search／url_context 搵真實路線／徑口／交通／GPX 資料；但地名／座標／交通站必須通過 DTR 核實，真實距離／時間以引擎為準。搵到嘅嘢喺 say 講明來源。\n'
++'【抄路線】上網搵人哋行過 GPX 係最易起步點；你可以建議用戶用「抄路線（GPX）」功能匯入，DTR 會 deterministic parse＋貼路驗證。唔好自己重打 GPX 座標。\n'
++PLAN_PRINCIPLES+PLACE_RULES+'\n- 用戶已填嘅起點／終點／營地／目標公里必須尊重；留空嘅由你。全部留空就自由發揮揀一條合理路線（畫路 CP 用山峰／山坳／路口／海邊點，官方測站／標距柱或網上座標皆可，唔好塞晒所有營地，唔好虛構座標；起終點冇預設，唔好預設北潭涌，按用戶資料自由揀全港合適起終點）。plan 入面必須有 report（同輸出一致）。';
+/* Phase 3.24：model 升級（2.0-flash 已退役）＋可開 google_search／url_context。保留 text output＋extractJSON（唔用 responseMimeType，避免同 grounding 撞）。 */
+const GEMINI_MODEL='gemini-2.5-flash';
+function geminiUrl(){ return 'https://generativelanguage.googleapis.com/v1beta/models/'+GEMINI_MODEL+':generateContent?key='+apiKey; }
+/* 底層 generate：multi-turn contents＋可選 tools；tools 唔支援時自動 fallback 無 tools（兼容 Canvas 攔截）。 */
+async function geminiGenerate(contents, opts){
+  opts=opts||{};
+  const tools=[];
+  if(opts.search) tools.push({google_search:{}});
+  if(opts.urlContext) tools.push({url_context:{}});
+  const mkBody=withTools=>{ const b={contents}; if(withTools&&tools.length) b.tools=tools; return JSON.stringify(b); };
+  let resp=await fetch(geminiUrl(),{method:'POST',headers:{'Content-Type':'application/json'},body:mkBody(true)});
+  if(!resp.ok&&tools.length){ resp=await fetch(geminiUrl(),{method:'POST',headers:{'Content-Type':'application/json'},body:mkBody(false)}); }
+  if(!resp.ok) throw new Error('HTTP '+resp.status);
+  const data=await resp.json();
+  const cand=data.candidates&&data.candidates[0];
+  const raw=((cand&&cand.content&&cand.content.parts)||[]).map(p=>p.text||'').join('');
+  return {raw, grounding:(cand&&cand.groundingMetadata)||null, urlContext:(cand&&cand.urlContextMetadata)||null};
+}
 async function callGemini(userText, rules){
   const r=rules||BASE_RULES;
   aiBusy=true; refreshBusy();
   try{
-    const resp=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key='+apiKey,{
-      method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({contents:[{role:'user',parts:[{text:r+'\n\n'+userText}]}]})
-    });
-    if(!resp.ok) throw new Error('HTTP '+resp.status);
-    const data=await resp.json();
-    const raw=(data.candidates&&data.candidates[0]&&data.candidates[0].content&&data.candidates[0].content.parts||[]).map(p=>p.text||'').join('');
+    const {raw}=await geminiGenerate([{role:'user',parts:[{text:r+'\n\n'+userText}]}],{});
     const np=extractJSON(raw);
-    if(!np||!np.start||!Array.isArray(np.waypoints)) throw new Error('AI 輸出格式唔正確');
+    if(!np||(!(np.start&&Array.isArray(np.waypoints))&&!Array.isArray(np.pick))) throw new Error('AI 輸出格式唔正確');
     return np;
   }finally{ aiBusy=false; refreshBusy(); }
 }
@@ -1082,6 +1331,27 @@ $('btnStopRefine').addEventListener('click',()=>{ stopRefine=true; $('btnStopRef
 $('btnNotesAdjust').addEventListener('click',manualAdjust);
 $('btnCopyReport').addEventListener('click',()=>{ const t=lastReportText||($('reportBody').textContent||''); if(!t.trim()){ setStatus('warn','未有報告可複製。'); return; } const done=()=>setStatus('ok','已複製策劃報告——可以貼俾領隊／我睇。'); if(navigator.clipboard&&navigator.clipboard.writeText){ navigator.clipboard.writeText(t).then(done).catch(()=>{ fallbackCopy(t); done(); }); } else { fallbackCopy(t); done(); } });
 $('btnToggleMap').addEventListener('click',()=>{ const w=$('mapwrap'); const hidden=w.style.display==='none'; w.style.display=hidden?'':'none'; $('btnToggleMap').textContent=hidden?'🗺 隱藏互動地圖（簡潔视图：只看大圖＋結果＋報告）':'🗺 顯示互動地圖（拖曳 CP／高程剖面／GPX）'; });
+/* Phase 3.24：領隊對話＋GPX 抄路線 */
+$('btnChatSend').addEventListener('click',()=>chatSend($('chatInput').value));
+$('chatInput').addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); chatSend($('chatInput').value); } });
+$('btnChatClose').addEventListener('click',hideChat);
+$('btnGpxToggle').addEventListener('click',()=>{ const p=$('gpxPanel'); p.classList.toggle('hidden'); if(!p.classList.contains('hidden')) $('gpxInput').focus(); });
+$('btnGpxClose').addEventListener('click',()=>$('gpxPanel').classList.add('hidden'));
+$('btnGpxImport').addEventListener('click',()=>{ void importGpx(); });
+$('btnGpxToAi').addEventListener('click',()=>{ void gpxToAi(); });
+$('btnLeaderChat').addEventListener('click',openLeaderChat);
+/* 將而家嘅真實結果帶入對話，俾用戶同領隊傾點改（engine 失敗／想微調時用）。 */
+function openLeaderChat(){
+  if(!lastResult){ setStatus('warn','先計咗路，先可以同領隊傾。'); return; }
+  if(!leaderForm){ const b=buildLeaderSpec(); leaderForm=b.form; leaderSpec=b.spec; }
+  $('chatThread').innerHTML='';
+  chatAdd('leader', escRep('而家條路線：'+resultSummary(lastResult)+'\n你想點改？或者有咩諗唔通，我同你傾。'));
+  leaderContents=[{role:'user',parts:[{text:GEN_RULES+'\n\n'+leaderSpec+'\n\n[而家真實結果] '+resultSummary(lastResult)+'\n用戶想同你傾點改／有咩問題。請俾意見；要改路線就輸出 plan（verdict=ok），要問就 verdict=clarify。'}]}];
+  leaderRound=0; leaderTrigRetried=false; leaderFormatRetries=0;
+  renderChatOptions([]);
+  setStatus('info','同領隊傾——佢會按真實結果俾意見／改路。');
+  $('chatInput').focus();
+}
 
 /* ═══════════════ 結果 ═══════════════ */
 function renderResult(r){
