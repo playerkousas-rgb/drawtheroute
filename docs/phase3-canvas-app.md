@@ -488,3 +488,30 @@ BUILD_OK；**73/73**（gate9+contract11+embed15+gazetteer34+MCP4）。MCP 測試
 - 自動波 stateless 完全得；手動波 in-memory（warm lambda）→跨 invocation 持久化需 KV（下一增量）。
 - 測試 +2（api integration：真 http server 包 handler，tools/list 16 tools＋resolve_place＋GET 405）。全套 78。
 - Agent URL：https://drawtheroute-yd8p.vercel.app/api/mcp。
+
+## Phase 3.23 — 領隊操作系統（官方運輸網絡＋reverse day-budget＋日照硬閘＋兩階段路程表）
+
+病根：Gemini 困死北潭涌，因為 prompt 叫佢「起終點必須交通可達」但數據入面只有 5 個手砌徑口（全部塞喺 7.6km 一角），唯一有信心嘅樞紐＝北潭涌（prompt 出現 8 次）→起終點都揀佢→被迫大回路→困死。呢個係數據缺口＋冇方法論，唔係模型蠢。
+
+### 眼睛（數據）
+- `TRANSPORT_DATA`：1402 個官方交通站（721 巴士＋584 專線小巴＋97 鐵路），由運輸署／巴士公司開放數據（KMB／CTB／LWB stop API、TD GMB、MTR）篩選貼近官方山徑錨點（DP／營地 800m、鐵路全部）。含路綫（如 水浪窩 99/299X、北潭涌 94/96R、海下小巴 7）。embed canvas＋抽入 official.json（單一真相源）。
+- 唔再係手砌候選；urban 站靠「貼路＋距離範圍」自動濾走。
+
+### 方法（reverse day-budget SOP）
+- 營地錨定夜次→相鄰營地(<5km)中間日做環線。
+- **反過來想**：D1/D3 目標里數→反查「邊個官方交通站距營地約 X km」（真實 BRouter 山徑距）→填實 D1/D3→環線日＝總距−D1−D3→唔合理換交通站旋鈕→差少少先微調 D1/D3。
+- MCP `transport_near` tool＋orchestrator 自動 reverse；Canvas prompt SOP＋runAiPlan 注入「營地附近交通站候選」（含路綫＋直線距）。
+
+### 規矩（日照硬閘＋兩階段）
+- 日照硬閘：日出起步（早啲冇咁熱）、天黑前−buffer（默认 60 分鐘）到營；純步行時間（全程負重 Naismith）须 fit 窗口。`daylight.ts` 標準太陽曆演算法（唔使 API）。engine 加 `daylight_window` criterion＋`DAYLIGHT_EXCEEDED` warning。
+- 兩階段：階段 A 定路線（唔計小休）；階段 B 路線定咗先喺路程表標注小休／午餐（`itinerary.ts` buildDaySchedule），再核天黑前到營；超時標「呢日太緊」。
+- 全程負重自攜、唔寄放裝備。範圍收窄：只管路線＋交通物流＋日照；水源／逃生／天氣／法律／方向交用戶。
+
+### 實作
+- canvas-app.html v3.23：TRANSPORT_DATA＋findTransport／transportNearPoint／sunTimesJS／daylightWindowJS；findPlace／resolveNamePlan 接受官方交通站；PLAN_PRINCIPLES +11/12/13（reverse budget／日照／兩階段／負重／範圍）；runAiPlan 注入交通候選＋日照窗口。
+- src/services/daylight.ts＋embedBridge daylight criterion。
+- mcp/core/transport.ts（reverse query）／daylight.ts／itinerary.ts；places.ts +findTransport/nearestTransport（nearestTrailhead 改用官方交通站）；orchestrator reverse budget＋日照＋schedule；session days +schedule；server v3.23.0 +transport_near/daylight_window，leader_principles 升級。
+- 修復 latent bug：orchestrator/session 用 `estimatedTime`（唔係不存在嘅 estimatedMovingMinutes→NaN）；daylight UT normalization。
+
+### 驗證
+BUILD_OK＋slim 全綠；**87/87**（gate9+contract11+embed15+gazetteer34+MCP4+session3+api2+transport5+canvas_transport4）。

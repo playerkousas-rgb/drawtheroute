@@ -4,8 +4,8 @@ const html = fs.readFileSync(new URL('../canvas-app.html', import.meta.url), 'ut
 const a = html.indexOf('const GAZETTEER');
 const b = html.indexOf('function findDistancePost');
 const region = html.slice(a, b);
-const get = new Function(region + ';return {GAZETTEER,TRIG_DATA,TRIG_ZH,DP_DATA,DP_TRAILS};');
+const get = new Function(region + ';return {GAZETTEER,TRIG_DATA,TRIG_ZH,DP_DATA,DP_TRAILS,TRANSPORT_DATA};');
 const d = get();
 fs.mkdirSync(new URL('../mcp/data', import.meta.url), { recursive: true });
 fs.writeFileSync(new URL('../mcp/data/official.json', import.meta.url), JSON.stringify(d));
-console.log('extracted', d.GAZETTEER.length, 'gaz,', d.TRIG_DATA.length, 'trig,', d.DP_DATA.length, 'dp');
+console.log('extracted', d.GAZETTEER.length, 'gaz,', d.TRIG_DATA.length, 'trig,', d.DP_DATA.length, 'dp,', (d.TRANSPORT_DATA||[]).length, 'transport');

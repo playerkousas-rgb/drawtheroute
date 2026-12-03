@@ -11,6 +11,30 @@ const TRIG = (data as any).TRIG_DATA as any[];
 const TRIG_ZH = (data as any).TRIG_ZH as Record<string, string>;
 const DP = (data as any).DP_DATA as any[];
 const TRAILS = (data as any).DP_TRAILS as string[];
+const TRANSPORT = ((data as any).TRANSPORT_DATA || []) as Array<{ n: string; lat: number; lon: number; k: string; r?: string[] }>;
+
+const TRANSPORT_KIND_ZH: Record<string, string> = { bus: '巴士', minibus: '專線小巴', rail: '鐵路', ferry: '渡輪' };
+export function transportKindZh(k: string): string { return TRANSPORT_KIND_ZH[k] || k; }
+export function transportStops() { return TRANSPORT; }
+function normTransport(s: string): string {
+  return String(s || '').replace(/[（(][^）)]*[）)]/g, '').replace(/\s*\([A-Z]{2}\d{3}\)\s*$/, '').replace(/(巴士總站|巴士站|小巴站|總站|站)$/, '').trim();
+}
+export interface TransportPlace extends Place { routes?: string[]; transportKind?: string; }
+/** 官方交通站（巴士／小巴／鐵路）精確解析——起終點可以係真實乘車點，唔再係手砌徑口。 */
+export function findTransport(label: string): TransportPlace | null {
+  const l = String(label || '').trim(); if (!l) return null;
+  const base = normTransport(l), lower = l.toLowerCase();
+  const hit = TRANSPORT.find(s => s.n === l || s.n === base || normTransport(s.n) === base || s.n.toLowerCase() === lower);
+  if (!hit) return null;
+  return { name: hit.n, lat: hit.lat, lon: hit.lon, kind: 'transport', source: '運輸署／巴士公司開放數據（' + transportKindZh(hit.k) + '）', routes: hit.r, transportKind: hit.k };
+}
+/** 最近官方交通站（任何 mode）——起終點留空 fallback。 */
+export function nearestTransport(c: { lat: number; lon: number }): TransportPlace | null {
+  let best: typeof TRANSPORT[number] | null = null, bd = Infinity;
+  for (const s of TRANSPORT) { const d = haversineM(c, s); if (d < bd) { bd = d; best = s; } }
+  if (!best) return null;
+  return { name: best.n, lat: best.lat, lon: best.lon, kind: 'transport', source: '運輸署／巴士公司開放數據（' + transportKindZh(best.k) + '）', routes: best.r, transportKind: best.k };
+}
 
 export function haversineM(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
   const R = 6371000, rad = Math.PI / 180;
@@ -58,15 +82,17 @@ export function findDP(label: string): Place | null {
 }
 
 export function resolvePlace(label: string): Place | null {
-  return findPlaceExact(label) || findTrig(label) || findDP(label);
+  return findPlaceExact(label) || findTrig(label) || findDP(label) || findTransport(label);
 }
 
 export function campsites(): Place[] {
   return GAZ.filter(p => p.kind === 'campsite').map(p => ({ name: p.name, lat: p.lat, lon: p.lon, kind: p.kind, source: p.source }));
 }
 
-/** 起終點留空時：揀最近营嘅交通可達徑口／碼頭（唔係山頂）。 */
+/** 起終點留空時：揀最近营嘅官方交通站（巴士／小巴／鐵路）；冇運輸數據先退回 gazetteer 徑口／碼頭。 */
 export function nearestTrailhead(c: { lat: number; lon: number }): Place | null {
+  const t = nearestTransport(c);
+  if (t) return t;
   const cands = GAZ.filter(p => p.kind === 'trailhead' || p.kind === 'pier');
   let best: any = null, bd = Infinity;
   for (const p of cands) { const d = haversineM(c, p); if (d < bd) { bd = d; best = p; } }

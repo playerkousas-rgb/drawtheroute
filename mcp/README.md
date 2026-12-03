@@ -17,7 +17,9 @@ Agent（Claude Desktop／任何 MCP client）config 指去 `npm run mcp` 即可�
 | `resolve_place` | 官方／已核實座標（永不 AI 估）；名稱正規化跟 Canvas 3.20 |
 | `list_campsites` | 全部 AFCD 官方營地 |
 | `plan_route` | 真實 BRouter hiking-mountain legs＋snapped |
-| `leader_principles` | 領隊策劃原則（camp-anchored／只守用戶約束／極少回頭路／報告一致） |
+| `transport_near` | **Reverse query**：營地＋目標里數→反查邊個官方交通站（巴士／小巴／鐵路）真實山徑距≈X km（領隊反過來想 D1/D3 端點） |
+| `daylight_window` | 某日香港日照窗口（日出起步／日落前 buffer 到營）——時間硬條件 |
+| `leader_principles` | 領隊操作系統（reverse day-budget／日照硬閘／兩階段路程表／只守用戶約束／報告一致） |
 
 ## 核心 reuse（單一真相源）
 - `mcp/core/orchestrator.ts` 复用 `src/services/routeAnalysis.ts`（analyzeRoute，純函數）→ 數字同路線 A 絕對對齊。
@@ -30,9 +32,27 @@ Agent（Claude Desktop／任何 MCP client）config 指去 `npm run mcp` 即可�
 唔使 agent 自己識 drive refine。強 agent 亦可逐個 low-level tool 自己控制。
 
 ## 限制／下一增量
-- sandbox  outbound 只限 github/npm/pypi，brouter.de 唔通→真實網絡驗證喺用戶機／部署環境做（測試用 mock）。
+- sandbox outbound 只限 github/npm/pypi，brouter.de 唔通→真實網絡驗證喺用戶機／部署環境做（測試用 mock）。**Vercel production 通 brouter.de→remote agent 真實數字。**
 - render_map PNG（headless tile 拼接）放第二階段；而家回 GeoJSON＋hm20c tile template。
-- HTTP/SSE remote transport 放下一增量（而家 stdio）。
+- 手動波 session in-memory（warm lambda 內有效）；跨 invocation 持久化需 Vercel KV／Redis（下一增量）。自動波 plan_hike 完全 stateless，Vercel 穩定。
+- stateless POST-only（GET SSE→405）；大部分 MCP client（initialize＋POST）得。
+
+## Vercel 部署（公開 agent endpoint）
+- **Production MCP URL：`https://drawtheroute-yd8p.vercel.app/api/mcp`**（POST JSON-RPC；headers `Content-Type: application/json`、`Accept: application/json, text/event-stream`）。
+- `api/mcp.ts` Vercel Node function 复用 `buildMcpServer()`；`vercel.json` functions maxDuration 60；SPA rewrite `handle:filesystem` 先於 `/api`，唔會吞咗 endpoint。
+- 任何支援 Streamable HTTP 嘅 MCP client：
+```json
+{ "mcpServers": { "drawtheroute": { "type": "streamable-http", "url": "https://drawtheroute-yd8p.vercel.app/api/mcp" } } }
+```
+- 路線 A（Canvas／web，唔使 agent）：`https://drawtheroute-yd8p.vercel.app`。
+
+## Phase 3.23 — 領隊操作系統（官方運輸網絡＋reverse day-budget＋日照硬閘＋兩階段路程表）
+- **官方運輸網絡**：1402 個交通站（巴士＋專線小巴＋鐵路，運輸署／巴士公司開放數據），唔再係 5 個手砌徑口。Gemini 唔再困死北潭涌——全港真實乘車點睇得見。
+- **Reverse day-budget**：D1/D3 目標里數反查交通站（`transport_near`，真實山徑距）→環線日＝總距−D1−D3。orchestrator 自動做；Canvas prompt＋注入候選。
+- **日照硬閘**：日出起步、天黑前−60 分鐘到營；純步行時間（全程負重）须 fit 窗口（`daylight_window`）。
+- **兩階段路程表**：階段 A 定路線（唔計小休）；階段 B 路線定咗先標注小休／午餐時間軸，再核天黑前到營。
+- 範圍：只管路線＋交通物流＋日照；水源／逃生／天氣／法律／方向交用戶。
+- 驗證：BUILD_OK＋87/87。
 
 ## Phase 3.21 — Manual control（強 agent 當人咁揸 DTR）＋HTTP transport
 新增 session tools：`new_session`／`add_waypoint`／`move_waypoint`／`delete_waypoint`／`insert_via`／`get_state`／`get_profile`／`get_itinerary`／`set_basemap`／`export_gpx`／`export_map`。

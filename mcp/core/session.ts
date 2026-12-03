@@ -9,6 +9,8 @@ import type { RouteSegment, NaismithSettings } from '../../src/types';
 import { planRoute, type FetchLike } from './brouter';
 import * as places from './places';
 import type { NamedPoint } from './orchestrator';
+import { daylightWindow, fitsDaylight } from './daylight';
+import { buildDaySchedule, type SchedLeg } from './itinerary';
 
 const NAISMITH: NaismithSettings = { baseSpeedKmh: 3.5, ascentPer20m: 7, descentPer20m: 2 };
 export interface SessionWaypoint extends NamedPoint { id: string; role: 'start' | 'overnight' | 'finish' | 'cp'; }
@@ -78,15 +80,21 @@ export class RouteSession {
     const bounds = [0];
     this.waypoints.forEach((w, i) => { if (w.role === 'overnight') bounds.push(i); });
     bounds.push(this.waypoints.length - 1);
+    const window = daylightWindow();
     const days = [];
     for (let d = 0; d < bounds.length - 1; d++) {
       const st = analyzeRoute(this.segments.slice(bounds[d], bounds[d + 1]), NAISMITH).stats;
-      days.push({ day: d + 1, from: this.waypoints[bounds[d]].label, to: this.waypoints[bounds[d + 1]].label, distanceKm: +st.totalDistance.toFixed(2), ascentM: st.totalAscent, minutes: Math.round(st.estimatedMovingMinutes) });
+      const minutes = Math.round(st.estimatedTime);
+      const schedLegs: SchedLeg[] = [];
+      for (let i = bounds[d]; i < bounds[d + 1]; i++) schedLegs.push({ from: this.waypoints[i].label, to: this.waypoints[i + 1].label, minutes: Math.round(analyzeRoute([this.segments[i]], NAISMITH).stats.estimatedTime) });
+      const isLast = d === bounds.length - 2;
+      const sched = buildDaySchedule(d + 1, schedLegs, window, isLast ? { finishLabel: this.waypoints[bounds[d + 1]].label } : {});
+      days.push({ day: d + 1, from: this.waypoints[bounds[d]].label, to: this.waypoints[bounds[d + 1]].label, distanceKm: +st.totalDistance.toFixed(2), ascentM: st.totalAscent, minutes, daylightFit: fitsDaylight(minutes, window), schedule: sched });
     }
     return {
       sessionId: this.id, ok: this.legMeta.every(m => m.snapped), basemap: this.basemap,
       waypoints: this.waypoints.map(w => ({ id: w.id, label: w.label, role: w.role, lat: w.lat, lon: w.lon })),
-      total: { distanceKm: +stats.totalDistance.toFixed(2), ascentM: stats.totalAscent, descentM: stats.totalDescent, minutes: Math.round(stats.estimatedMovingMinutes) },
+      total: { distanceKm: +stats.totalDistance.toFixed(2), ascentM: stats.totalAscent, descentM: stats.totalDescent, minutes: Math.round(stats.estimatedTime) },
       days, warnings: this.warnings(),
       legs: this.legMeta.map((m, i) => ({ index: i, from: this.waypoints[i].label, to: this.waypoints[i + 1].label, snapped: m.snapped })),
     };
