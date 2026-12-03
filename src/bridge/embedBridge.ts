@@ -15,6 +15,7 @@
 import { useEffect, useRef } from 'react';
 import { LatLng, NaismithSettings } from '../types';
 import { analyzeRoute, naismithMinutes } from '../services/routeAnalysis';
+import { daylightWindow, hhmm } from '../services/daylight';
 import {
   CHANNEL, PROTOCOL_VERSION, BRIDGE_VERSION, LIMITS, ERROR_CODES,
   parseEnvelope, validatePlan, isAllowedParentOrigin,
@@ -155,6 +156,15 @@ export function useEmbedBridge(deps: BridgeDeps): void {
         const lim = plan.constraints.maxAscentMPerDay;
         const worst = days.reduce((m, d) => Math.max(m, d.ascentM), 0);
         criteria.push({ id: 'max_ascent_per_day', label: `每日爬升 ≤ ${lim} m`, status: numStatus(worst <= lim), detail: `最多一日 ${worst} m。` });
+      }
+      // Phase 3.23：日照硬閘——日出起步、天黑前−buffer 到營；純步行時間（全程負重）须 fit 窗口。
+      // 呢個係系統安全硬條件（唔係用戶約束）；小休／午餐係路線定咗之後先標注，唔計入呢個閘。
+      {
+        const w = daylightWindow();
+        const worst = days.reduce((m, d) => Math.max(m, d.estimatedMovingMinutes), 0);
+        const ok = worst <= w.availableMin;
+        criteria.push({ id: 'daylight_window', label: `日照窗口（${hhmm(w.startMin)}→${hhmm(w.endMin)} 前到營）`, status: numStatus(ok), detail: `最多一日步行 ${worst} 分鐘；窗口 ${w.availableMin} 分鐘（日落 ${hhmm(w.sunsetMin)} − ${w.bufferMin} 分鐘 buffer）。${ok ? '符合天黑前到營。' : '超出日照窗口——不合格，請縮短該日或換交通點。'}` });
+        if (!ok && !fallbackUsed) warnings.push({ code: 'DAYLIGHT_EXCEEDED', message: `有日子步行 ${worst} 分鐘超出日照窗口 ${w.availableMin} 分鐘；天黑前到唔到營，必須縮短該日或換交通點。` });
       }
       if (fallbackUsed) {
         warnings.push({ code: 'HUMAN_REVIEW_REQUIRED', message: '有 fallback 路段；整體結果只係候選預覽，必須人手核實，不可宣稱為安全／已批准。' });
