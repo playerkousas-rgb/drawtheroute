@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DrawTheRoute 遠足助手 v3.24 — Gemini Canvas</title>
+<title>DrawTheRoute 遠足助手 v3.25 — Gemini Canvas</title>
 <!--
   DrawTheRoute 遠足助手（Phase 3.3 · 成員畫面 · 表格優先）
   ★ 貼入 Google Gemini Canvas 使用。
@@ -75,6 +75,22 @@
   .confirm .coords{font-family:ui-monospace,monospace;font-size:11.5px;color:var(--muted)}
   .confirm .actions{display:flex;gap:8px;margin-top:10px}
   .hidden{display:none}
+  /* Phase 3.25：引擎完全隱藏——移出畫面但保留真實尺寸，令 DTR 行為同展開時一模一樣
+     （唔用 display:none，避免 Leaflet 容器 0×0 改變引擎行為）。 */
+  .engine-offscreen{position:fixed!important;left:-20000px;top:0;width:1280px;height:900px;min-height:900px;flex:none;opacity:0;pointer-events:none}
+  .enginebar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0 2px}
+  .pacebar{margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
+  .profilewrap{width:100%;overflow-x:auto}
+  .profilewrap svg{display:block;width:100%;height:auto;min-width:520px}
+  .proflegend{display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px;color:var(--muted);margin-top:6px}
+  .proflegend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+  .schedday{margin-top:10px}
+  .schedhead{font-weight:700;color:var(--green-d);margin-bottom:2px}
+  .schedtight{color:#b45309;font-weight:700}
+  .evrow td{font-variant-numeric:tabular-nums}
+  .ev-起步{background:var(--green-bg)}
+  .ev-到營,.ev-到終點{background:var(--green-bg);font-weight:700}
+  .ev-午餐{background:var(--amber-bg)}
   .chatthread{display:flex;flex-direction:column;gap:8px;max-height:340px;overflow-y:auto;margin:8px 0}
   .chatmsg{font-size:13px;padding:8px 12px;border-radius:10px;white-space:pre-wrap;line-height:1.55}
   .chatmsg.leader{background:var(--green-bg);color:var(--green-d)}
@@ -113,7 +129,7 @@
 <header>
   <span class="logo">🥾</span>
   <div>
-    <h1>DrawTheRoute 遠足助手 <span class="ver">v3.24</span></h1>
+    <h1>DrawTheRoute 遠足助手 <span class="ver">v3.25</span></h1>
     <div class="sub">填表格（可留空由 AI 補位／自由發揮），真實地圖即刻畫出路線</div>
   </div>
   <div class="spacer"></div>
@@ -132,6 +148,13 @@
     <label class="field">每日最多爬升（m，可留空）<input type="number" id="fMaxAscent" min="50" max="3000" step="50" placeholder="冇限制"></label>
     <label class="field">最多自動調整次數（0–12）<input type="number" id="fRefineCap" value="6" min="0" max="12" step="1"></label>
   </div>
+  <div class="formgrid pacebar">
+    <label class="field">每小時步速（km/h）<input type="number" id="fSpeed" value="3.5" min="0.5" max="12" step="0.1"></label>
+    <label class="field">上升每 20m 需時（分鐘）<input type="number" id="fAsc20" value="7" min="0" max="60" step="0.5"></label>
+    <label class="field">下降每 20m 需時（分鐘）<input type="number" id="fDesc20" value="2" min="0" max="60" step="0.5"></label>
+    <label class="field">日照延誤 buffer（分鐘）<input type="number" id="fBuffer" value="60" min="0" max="180" step="5"></label>
+  </div>
+  <div class="formhint">步速／上落需時會交俾 <b>DrawTheRoute 引擎自己計</b>（唔係 Canvas 自己算）；距離／爬升／下降永遠係 DTR 真實數字。預設 3.5 km/h／上升20m 7分／下降20m 2分＝DTR 原廠設定。</div>
   <label class="field notesfield">其他要求（例如：唔行樓梯、少啲上落、想沿海行）
     <textarea id="fNotes" rows="2" placeholder="例如：唔行樓梯，唔好咁多上落，想沿海行"></textarea>
   </label>
@@ -201,10 +224,23 @@
     <div id="mapImageBody"></div>
   </div>
 
-  <div class="actions"><button class="btn ghost" id="btnToggleMap">🗺 隱藏互動地圖（簡潔视图：只看大圖＋結果＋報告）</button></div>
-  <div class="mapwrap" id="mapwrap">
-    <iframe id="dtr" title="DrawTheRoute 真實地圖"></iframe>
-    <div class="mapnote">🗺 呢個係真實 DrawTheRoute：計路後你可以拖曳 CP 微調、睇高程剖面、匯出 GPX／地圖。高程剖面／拖曳／GPX 只喺呢個互動地圖有；簡潔视图會隱藏佢。</div>
+  <div class="panel hidden" id="profilePanel">
+    <h3>⛰ 橫切面圖（海拔剖面） <button class="btn ghost" id="btnProfilePng" style="padding:4px 10px;font-size:12px">⬇ 下載剖面圖</button></h3>
+    <div id="profileBody"></div>
+  </div>
+
+  <div class="panel hidden" id="schedulePanel">
+    <h3>🕒 路程表（日出起步・小休／午餐・天黑前到營） <button class="btn ghost" id="btnCopySchedule" style="padding:4px 10px;font-size:12px">📋 複製路程表</button></h3>
+    <div id="scheduleBody"></div>
+  </div>
+
+  <div class="enginebar">
+    <span class="muted" id="engineNote">⚙️ DrawTheRoute 引擎喺背景運行（BRouter 山徑貼路＋SRTM 海拔＋地圖繪製）。所有數字由引擎計算。</span>
+    <button class="btn ghost hidden" id="btnEngineDebug" style="padding:4px 10px;font-size:12px">🔧 展開引擎除錯</button>
+  </div>
+  <div class="mapwrap engine-offscreen" id="mapwrap">
+    <iframe id="dtr" title="DrawTheRoute 引擎"></iframe>
+    <div class="mapnote">🔧 除錯视图：呢個係真實 DrawTheRoute 介面，可以拖曳 CP 微調、睇原生剖面、匯出 GPX。</div>
   </div>
 
 </main>
@@ -402,6 +438,104 @@ function normalizeLeaderEnvelope(j){
   const plan=j.plan||null;
   return {verdict:j.verdict||(plan?'ok':'clarify'),say:j.say||'',ask:j.ask||'',options:Array.isArray(j.options)?j.options:[],suggest:Array.isArray(j.suggest)?j.suggest:[],plan,report:(plan&&plan.report)||j.report||''};
 }
+/* ═══════════════ Phase 3.25：插件層輸出（步速設定／路程表／橫切面／領隊狀態digest） ═══════════════
+   原則：DTR 係基準。距離／爬升／下降／時間／海拔全部由 DTR 計；呢度只負責顯示同編排。
+   naismithMinutesJS 只用嚟驗證同 DTR 公式對齊（parity test），唔係用嚟取代 DTR 數字。 */
+const NAISMITH_DEFAULT_JS={baseSpeedKmh:3.5,ascentPer20m:7,descentPer20m:2};
+const NAISMITH_BOUNDS_JS={baseSpeedKmh:{min:0.5,max:12},ascentPer20m:{min:0,max:60},descentPer20m:{min:0,max:60}};
+function clampNaismithJS(raw){
+  const o=(raw&&typeof raw==='object')?raw:{};
+  const one=(v,k)=>{const b=NAISMITH_BOUNDS_JS[k];const n=typeof v==='number'?v:parseFloat(v);if(!Number.isFinite(n))return NAISMITH_DEFAULT_JS[k];return Math.min(b.max,Math.max(b.min,n));};
+  return {baseSpeedKmh:one(o.baseSpeedKmh,'baseSpeedKmh'),ascentPer20m:one(o.ascentPer20m,'ascentPer20m'),descentPer20m:one(o.descentPer20m,'descentPer20m')};
+}
+/* 同 src/services/routeAnalysis.ts naismithMinutes 逐項一致（parity test 會驗證） */
+function naismithMinutesJS(distanceKm,ascentM,descentM,s){
+  return (distanceKm/s.baseSpeedKmh)*60+(ascentM/20)*s.ascentPer20m+(descentM/20)*s.descentPer20m;
+}
+/* 階段 B 路程表：路線定咗先編小休／午餐；塞完仍守天黑前到營，超時誠實標「呢日太緊」。
+   port 自 mcp/core/itinerary.ts buildDaySchedule（同一套規則）。 */
+function buildDayScheduleJS(day,legs,w,opts){
+  opts=opts||{};
+  const lunchMin=opts.lunchMin==null?45:opts.lunchMin, restMin=opts.restMin==null?10:opts.restMin, restEveryMin=opts.restEveryMin==null?75:opts.restEveryMin;
+  const moving=legs.reduce((a,l)=>a+l.minutes,0);
+  const events=[];
+  let clock=w.startMin, sinceBreak=0, breakTotal=0, lunchDone=false;
+  events.push({time:hhmmJS(clock),place:(legs[0]&&legs[0].from)||'起點',type:'起步'});
+  const lunchBoundary=Math.max(0,Math.floor((legs.length-1)/2));
+  for(let i=0;i<legs.length;i++){
+    const leg=legs[i];
+    if(legs.length===1&&!lunchDone&&leg.minutes>=150){
+      const half=Math.round(leg.minutes/2);
+      clock+=half; sinceBreak+=half;
+      events.push({time:hhmmJS(clock),place:'途中（自揀合適路口／觀景點）',type:'午餐',minutes:lunchMin});
+      clock+=lunchMin; breakTotal+=lunchMin; sinceBreak=0; lunchDone=true;
+      clock+=leg.minutes-half; sinceBreak+=leg.minutes-half;
+    } else { clock+=leg.minutes; sinceBreak+=leg.minutes; }
+    const isLast=i===legs.length-1;
+    if(!isLast&&!lunchDone&&i===lunchBoundary){
+      events.push({time:hhmmJS(clock),place:leg.to,type:'午餐',minutes:lunchMin});
+      clock+=lunchMin; breakTotal+=lunchMin; sinceBreak=0; lunchDone=true;
+    } else if(!isLast&&sinceBreak>=restEveryMin){
+      events.push({time:hhmmJS(clock),place:leg.to,type:'小休',minutes:restMin});
+      clock+=restMin; breakTotal+=restMin; sinceBreak=0;
+    }
+  }
+  const arriveMin=clock;
+  events.push({time:hhmmJS(arriveMin),place:(legs[legs.length-1]&&legs[legs.length-1].to)||opts.finishLabel||'終點',type:opts.finishLabel?'到終點':'到營'});
+  return {day,start:hhmmJS(w.startMin),arrive:hhmmJS(arriveMin),startMin:w.startMin,arriveMin,movingMinutes:moving,breakMinutes:breakTotal,fit:arriveMin<=w.endMin,events};
+}
+/* 由 DTR 真實 legs 組每日 schedule（legs 嘅 minutes 係 DTR 用你嘅步速計出嚟嘅） */
+function schedulesFromResultJS(r,w,opts){
+  const byDay=new Map();
+  (r.legs||[]).forEach(l=>{
+    if(!byDay.has(l.day)) byDay.set(l.day,[]);
+    byDay.get(l.day).push({from:(l.from&&l.from.label)||'',to:(l.to&&l.to.label)||'',minutes:l.estimatedMovingMinutes||0});
+  });
+  return [...byDay.keys()].sort((a,b)=>a-b).map(d=>buildDayScheduleJS(d,byDay.get(d),w,opts));
+}
+/* 剖面統計（純用 DTR profile，唔自己估海拔） */
+function profileStatsJS(profile){
+  if(!Array.isArray(profile)||!profile.length) return null;
+  let min=Infinity,max=-Infinity;
+  profile.forEach(p=>{ if(p.elevationM<min)min=p.elevationM; if(p.elevationM>max)max=p.elevationM; });
+  const last=profile[profile.length-1], first=profile[0];
+  const days=[...new Set(profile.map(p=>p.day))].sort((a,b)=>a-b);
+  return {minElevationM:min,maxElevationM:max,distanceM:last.distanceM,points:profile.length,days,firstDay:first.day,lastDay:last.day};
+}
+/* 領隊狀態 digest：餵齊佢真正需要嘅嘢，先知道點改。
+   之前只餵總距離＋每日爬升 → 佢盲改。而家有 CP 清單／每段數字／回頭路／準則 gap／黑名單。 */
+function resultDigestJS(r,plan,extra){
+  extra=extra||{};
+  const L=[];
+  const distKm=r.total.distanceM/1000;
+  L.push('【DTR 真實結果】總距離 '+distKm.toFixed(2)+' km；爬升 '+r.total.ascentM+' m；下降 '+r.total.descentM+' m；步行 '+r.total.estimatedMovingMinutes+' 分鐘。');
+  if(r.naismith) L.push('【步速設定】'+r.naismith.baseSpeedKmh+' km/h；上升每20m '+r.naismith.ascentPer20m+' 分；下降每20m '+r.naismith.descentPer20m+' 分（時間由 DTR 按此計）。');
+  const target=plan&&plan.targetTotalKm;
+  const tol=(plan&&plan.constraints&&plan.constraints.targetDistanceToleranceKm!=null)?plan.constraints.targetDistanceToleranceKm:2;
+  if(target){ const gap=distKm-target; L.push('【目標差距】目標 '+target+'±'+tol+' km；實際 '+distKm.toFixed(2)+' km → '+(Math.abs(gap)<=tol?'達標':(gap<0?'短咗 '+Math.abs(gap).toFixed(2)+' km（要加路）':'長咗 '+gap.toFixed(2)+' km（要減路）'))+'。'); }
+  if(plan){
+    const pts=[plan.start,...(plan.waypoints||[])];
+    L.push('【而家嘅 CP 清單（順序即行進順序）】');
+    pts.forEach((p,i)=>{ L.push('  '+(i+1)+'. '+(p.label||'—')+'｜role='+(p.role||'cp')+'｜'+Number(p.lat).toFixed(5)+','+Number(p.lon).toFixed(5)); });
+  }
+  if((r.legs||[]).length){
+    L.push('【每段真實數字】');
+    r.legs.forEach(l=>{ L.push('  第'+(l.index+1)+'段（第'+l.day+'日）'+((l.from&&l.from.label)||'')+'→'+((l.to&&l.to.label)||'')+'：'+(l.distanceM/1000).toFixed(2)+' km／上'+l.ascentM+'m／落'+l.descentM+'m／'+l.estimatedMovingMinutes+' 分'+(l.snapped?'':'｜⚠貼唔到山徑（直線，不可用）')); });
+  }
+  if((r.days||[]).length){
+    L.push('【每日】'+r.days.map(d=>'第'+d.day+'日 '+(d.distanceM/1000).toFixed(2)+'km／上'+d.ascentM+'m／'+d.estimatedMovingMinutes+'分').join('；')+'。');
+  }
+  const bad=(r.legs||[]).filter(l=>!l.snapped);
+  if(bad.length) L.push('【不合格】'+bad.length+' 段貼唔到山徑：'+bad.map(l=>((l.from&&l.from.label)||'')+'→'+((l.to&&l.to.label)||'')).join('、')+'。呢啲段必須修理（換同網絡 CP 或插入沿徑 CP），唔可以當答案。');
+  if(extra.backPairs&&extra.backPairs.length) L.push('【回頭路／原路來回】'+extra.backPairs.map(pr=>((pr[0].from&&pr[0].from.label)||'')+'→'+((pr[0].to&&pr[0].to.label)||'')+' ／ '+((pr[1].from&&pr[1].from.label)||'')+'→'+((pr[1].to&&pr[1].to.label)||'')).join('；')+'。請加回程 CP 行另一條徑閉合環線，唔好刪用戶想去嘅點。');
+  const fails=(r.criteria||[]).filter(c=>c.status==='fail');
+  if(fails.length) L.push('【未達標準則】'+fails.map(c=>c.label+'（'+(c.detail||'')+'）').join('；')+'。');
+  if(extra.cleanRemoved&&extra.cleanRemoved.length) L.push('【嚴禁再加返】已被系統確定性移除（離網／跨海／掘頭）：'+extra.cleanRemoved.join('、')+'。');
+  if(extra.fixedLabels&&extra.fixedLabels.length) L.push('【用戶鎖定、必須原樣保留且順序不變】'+extra.fixedLabels.join(' → ')+'。');
+  if(extra.daylight) L.push('【日照窗口】'+extra.daylight.start+' 起步 → '+extra.daylight.end+' 前到營（可用 '+extra.daylight.availableMin+' 分鐘）。');
+  return L.join('\n');
+}
+
 /* ═══════════════ Phase 3.14：MGRS／UTM → WGS84 ＋ 用戶指定 CP 解析 ═══════════════ */
 const UTM_A=6378137, UTM_F=1/298.257223563, UTM_E2=UTM_F*(2-UTM_F), UTM_EP2=UTM_E2/(1-UTM_E2), UTM_K0=0.9996, RAD=Math.PI/180;
 function utmToLatLon(zone,easting,northing,south){
@@ -528,6 +662,8 @@ let originalRequest='', currentNamePlan=null, refineRound=0, stopRefine=false;
 let fixedLabels=[], fixedCamps=[];                 // 用戶表格指定嘅固定點（AI 唔准郁）
 let lastResult=null;                               // 最近一次真實結果（俾手動「按其他要求調整」用）
 let snapshotId=null, snapDelayTimer=null, snapWaitTimer=null;
+/* Phase 3.25：步速設定（交 DTR 計）＋路程表文字＋最近剖面（下載用） */
+let lastNaismith=NAISMITH_DEFAULT_JS, lastScheduleText='', lastProfileSvg='';
 let routeTimer=null;   // 計路 watchdog：逾時解除 pendingId 鎖定，避免卡死不能重新生成
 const MAX_REFINE_ROUNDS=6;                          // 預設上限；成員可喺表格較 0–12
 const MAX_DAY_ROWS=13;                              // 13 個營地 = 14 日（bridge MAX_DAYS=14）
@@ -544,6 +680,12 @@ function showReport(rep){ const p=$('reportPanel'); const txt=rep==null?'':(type
   $('reportBody').innerHTML=txt?('<div style="white-space:pre-wrap">'+escRep(txt)+'</div>'):'<div class="muted">AI 今次冇返回策劃報告（模型可能省略咗）。可再叫 AI 調整一次，或手動調整。</div>';
   p.classList.remove('hidden'); if(txt) p.scrollIntoView({block:'nearest'}); }
 function fallbackCopy(t){ const ta=document.createElement('textarea'); ta.value=t; document.body.appendChild(ta); ta.select(); try{ document.execCommand('copy'); }catch(_){} document.body.removeChild(ta); }
+/* Phase 3.25：共用複製（報告／路程表都用同一條路，行為一致） */
+function copyText(t,okMsg){
+  const done=()=>setStatus('ok',okMsg||'已複製。');
+  if(navigator.clipboard&&navigator.clipboard.writeText){ navigator.clipboard.writeText(t).then(done).catch(()=>{ fallbackCopy(t); done(); }); }
+  else { fallbackCopy(t); done(); }
+}
 /* Busy 守衛：AI 生成／調整 或 計路進行中 → 禁用所有動作按鈕，防止狂按／重複觸發彈窗 */
 function refreshBusy(){ const busy=aiBusy||!!pendingId; ['btnPlan','btnDemo','btnNotesAdjust','btnConfirm','btnAddDay'].forEach(id=>{ const e=$(id); if(e) e.disabled=busy; }); }
 function uuid(){ return crypto.randomUUID?crypto.randomUUID():'id-'+Date.now()+'-'+Math.random().toString(36).slice(2); }
@@ -567,8 +709,10 @@ window.addEventListener('message',e=>{
     if(d.requestId!==pendingId) return;
     if(routeTimer){ clearTimeout(routeTimer); routeTimer=null; }
     pendingId=null; lastResult=d.result; renderResult(d.result); refreshBusy();
+    renderProfile(d.result); renderSchedule(d.result);
     $('btnNotesAdjust').classList.remove('hidden');
     $('btnLeaderChat').classList.remove('hidden');
+    feedLeaderResult(d.result);       // Phase 3.25：真實數字自動回灌對話（唔再盲改）
     if(autoClean(d.result)) return;   // 確定性清理中：重新計路，snapshot 等乾淨結果
     maybeRefine(d.result);
     // 只喺「 settles 」先截圖：若仍會 refine／options／計路，唔好截中間舊圖（避免卡舊圖）
@@ -581,10 +725,10 @@ window.addEventListener('message',e=>{
     if(pendingId&&d.requestId!==pendingId) return;
     if(routeTimer){ clearTimeout(routeTimer); routeTimer=null; }
     pendingId=null; refreshBusy();
-    setStatus('bad','計路錯誤：'+(d.code||'')+' '+(d.message||''));
     setConn('ok','✓ DrawTheRoute 已就緒');
-    $('btnStopRefine').classList.add('hidden');
     if(snapDelayTimer){ clearTimeout(snapDelayTimer); snapDelayTimer=null; }
+    /* Phase 3.25：失敗都要見到圖＋唔再留死 spinner */
+    settleRun('bad','計路錯誤：'+(d.code||'')+' '+(d.message||''));
   } else if(d.type==='map:snapshot-result'){
     if(d.requestId!==snapshotId) return;
     snapshotId=null; if(snapWaitTimer){ clearTimeout(snapWaitTimer); snapWaitTimer=null; }
@@ -733,6 +877,7 @@ function skeletonFromPlan(plan){
 /* 留空起終點（或全部留空）→ AI 按用戶填咗嘅資料生成完整計劃 */
 /* ═══════════════ Phase 3.24：領隊對話（識講嘢／識預判／識上網） ═══════════════ */
 let leaderContents=[], leaderRound=0, leaderTrigRetried=false, leaderSpec='', leaderForm=null, leaderAwaiting=false, leaderSkipPreflight=false, leaderFormatRetries=0;
+let leaderAutoTried=false;   /* Phase 3.25：每次 run 只自動入對話一次 */
 const LEADER_MAX_ROUNDS=6;
 /* 由表格建 spec（runAiPlan＋gpxToAi 共用）；注入陸塊標籤＋交通候選＋日照窗口。 */
 function buildLeaderSpec(){
@@ -1077,8 +1222,9 @@ $('btnCancelConfirm').addEventListener('click',()=>{ $('confirmPanel').classList
 function startRoute(plan){
   if(pendingId){ setStatus('warn','已有計路進行中。'); return; }
   pendingId=uuid(); refreshBusy();
+  lastNaismith=naismithFromForm();
   if(routeTimer) clearTimeout(routeTimer);
-  routeTimer=setTimeout(()=>{ routeTimer=null; if(pendingId){ const rid=pendingId; pendingId=null; refreshBusy(); $('btnStopRefine').classList.add('hidden'); setStatus('warn','計路逾時（150 秒冇回應）。已解除鎖定，你可以重新生成計劃。'); send('route:cancel',{},rid); } },150000);
+  routeTimer=setTimeout(()=>{ routeTimer=null; if(pendingId){ const rid=pendingId; pendingId=null; send('route:cancel',{},rid); settleRun('warn','計路逾時（150 秒冇回應）。已解除鎖定，你可以重新生成計劃。'); } },150000);
   // 3.20：任何新計路（確認／refine／手動調整／示範）都即刻清走舊大圖＋舊 snapshot，避免舊圖當新答案
   if(snapDelayTimer){ clearTimeout(snapDelayTimer); snapDelayTimer=null; }
   if(snapWaitTimer){ clearTimeout(snapWaitTimer); snapWaitTimer=null; }
@@ -1088,7 +1234,8 @@ function startRoute(plan){
   $('resultBody').innerHTML='<div class="muted">⏳ DrawTheRoute 用真實 BRouter 山徑引擎計路中…（可能要十幾秒）</div>';
   setStatus('info','計路中…'+(refineRound>0?('（第 '+refineRound+' 次調整）'):''));
   setConn('','計路中…');
-  send('route:plan',{plan},pendingId);
+  // Phase 3.25：步速交俾 DTR 引擎自己計（additive；冇帶＝引擎預設）
+  send('route:plan',{plan,naismith:lastNaismith},pendingId);
 }
 
 /* ═══════════════ 回饋循環（距離＋爬升）＋共用 AI 調整護欄 ═══════════════ */
@@ -1197,8 +1344,8 @@ function requestDetourOptions(result, shortfall){
   const candidates=pool.map(c=>({id:c.id,label:c.label,lat:c.lat,lon:c.lon,legIndex:c.legIndex}));
   setStatus('info','DTR 並行計緊 '+candidates.length+' 個貼路繞路選項（AI 之後只喺清單揀，唔使估）…');
   if(optionsTimer) clearTimeout(optionsTimer);
-  optionsTimer=setTimeout(()=>{ if(pendingOptions){ pendingOptions=null; setStatus('warn','DTR 繞路選項逾時（太慢／冇回應）。請喺地圖手動加 CP，或改表格再計。'); } },60000);
-  send('route:options',{baseLegs,candidates},uuid());
+  optionsTimer=setTimeout(()=>{ if(pendingOptions){ pendingOptions=null; settleRun('warn','DTR 繞路選項逾時（太慢／冇回應）。請手動加 CP，或改表格再計。'); } },60000);
+  send('route:options',{baseLegs,candidates,naismith:naismithFromForm()},uuid());
   return true;
 }
 const PICK_RULES='你係遠足領隊。DTR 已經計好以下繞路選項（全部貼路、真實加幾多 km／爬升）。你只需要按用戶偏好喺清單度，唔好估其他點、唔好改座標。只輸出 JSON {"pick":["id",...]}。';
@@ -1217,7 +1364,7 @@ function onDetourOptions(options){
     const chosen=list.filter(o=>ids.includes(o.id));
     if(!chosen.length){ setStatus('warn','AI 喺清單揀唔到合適選項。請手動調整。'); return; }
     insertDetours(chosen);
-  }).catch(err=>{ setStatus('warn','揀選失敗（'+err.message+'）。'); });
+  }).catch(err=>{ settleRun('warn','揀選失敗（'+err.message+'）。已停止——下面係引擎最後真實結果。'); });
 }
 function insertDetours(chosen){
   const wp=(pendingPlan.waypoints||[]).slice();
@@ -1252,7 +1399,7 @@ function maybeRefine(result){
   setConn('ok','✓ DrawTheRoute 已就緒');
   // 唔會自動調整嘅情況：都要誠實報告——貼路失敗＝不合格，唔可以當答案呈現
   if(!auto||stopRefine||!currentNamePlan||cap<=0){
-    if(snapFail){ setStatus('bad','✗ 不合格：'+badLegs.length+' 段貼唔到山徑（'+legTxt+'），用咗直線備援——呢個結果不可用、不可導航。請喺地圖手動改 CP，或改表格再計。'); }
+    if(snapFail){ setStatus('bad','✗ 不合格：'+badLegs.length+' 段貼唔到山徑（'+legTxt+'），用咗直線備援——呢個結果不可用、不可導航。請手動改 CP，或改表格再計。'); autoLeaderOnFailure('有 '+badLegs.length+' 段貼唔到山徑（'+legTxt+'），結果不合格'); }
     else if(!distOk||ascFail){ setStatus('warn','已畫路（全部貼路），但'+(!distOk?'距離未達目標':'')+(ascFail?'每日爬升超標':'')+'。可喺地圖手動調整。'); }
     else if(backFail){ setStatus('warn','已畫路（全部貼路），但偵測到回頭路／同一條山徑來回（'+backTxt+'）。可喺地圖手動改 CP，或叫 AI 調整。'); }
     else{ setStatus('ok','✓ 路線已畫喺地圖（全部貼路）。你可以喺地圖微調、匯出 GPX。'); }
@@ -1265,10 +1412,12 @@ function maybeRefine(result){
     return;
   }
   if(refineRound>=cap){
-    if(snapFail){ setStatus('bad','✗ 已調整 '+refineRound+'／'+cap+' 次，仍有 '+badLegs.length+' 段貼唔到山徑（'+legTxt+'）——結果不可用、不可導航。請喺地圖手動改 CP，或改表格再計。'); }
-    else if(backFail){ setStatus('warn','已調整 '+refineRound+'／'+cap+' 次，仍有回頭路／同一條山徑來回（'+backTxt+'）。請喺地圖手動改 CP 避免原路來回，或改表格再計。'); }
-    else{ setStatus('warn','已調整 '+refineRound+'／'+cap+' 次（到你設定嘅上限），而家 '+distKm.toFixed(1)+' km'+(ascFail?'，爬升仍超標':'')+'。請喺地圖手動加減 CP，或者改表格再計。'); }
+    let why;
+    if(snapFail){ why='調整 '+refineRound+'／'+cap+' 次後仍有 '+badLegs.length+' 段貼唔到山徑（'+legTxt+'），結果不合格'; setStatus('bad','✗ '+why+'——不可用、不可導航。'); }
+    else if(backFail){ why='調整 '+refineRound+'／'+cap+' 次後仍有回頭路／原路來回（'+backTxt+'）'; setStatus('warn','⚠ '+why+'。'); }
+    else{ why='調整 '+refineRound+'／'+cap+' 次（到你設定嘅上限）仍未能達標，而家 '+distKm.toFixed(1)+' km'+(ascFail?'，爬升仍超標':''); setStatus('warn','⚠ '+why+'。'); }
     $('btnStopRefine').classList.add('hidden');
+    autoLeaderOnFailure(why);   /* Phase 3.25：收斂唔到 → 叫領隊解釋＋提選項，唔再靜默停 */
     return;
   }
   // 太短 → 交 DTR 計繞路清單，AI 只喺清單（唔估座標／距離）；冇候選先至 fall through 舊流程
@@ -1297,12 +1446,11 @@ function maybeRefine(result){
     +instr+'保留用戶指定營地同起終點，並保持過夜營地 role="overnight" 同官方名。唔好將全部營地塞入去。\n'
     +'請輸出修改後嘅同一 JSON 格式（過夜營地用官方名；畫路 CP 可用網上搵到嘅真實座標 lat/lon，唔好虛構）。'+originalRequest;
   callGemini(prompt).then(np=>{
-    if(stopRefine){ setStatus('info','已停止自動調整。'); $('btnStopRefine').classList.add('hidden'); return; }
+    if(stopRefine){ settleRun('info','已停止自動調整。'); return; }
     const r=applyAdjust(np);
-    if(!r.ok){ setStatus('warn',r.msg+'，已停止自動調整。'); $('btnStopRefine').classList.add('hidden'); }
+    if(!r.ok){ settleRun('warn',r.msg+'，已停止自動調整。'); }
   }).catch(err=>{
-    setStatus('warn','自動調整失敗（'+err.message+'）。已停止。');
-    $('btnStopRefine').classList.add('hidden');
+    settleRun('warn','自動調整失敗（'+err.message+'）。已停止——下面係引擎最後真實結果。');
   });
 }
 /* 手動：就算距離／爬升達標，都可以叫 AI 按「其他要求」執一次路（唔計入自動上限） */
@@ -1325,12 +1473,22 @@ function manualAdjust(){
   callGemini(prompt).then(np=>{
     const r=applyAdjust(np);
     if(!r.ok){ setStatus('warn',r.msg+'，已停止。'); }
-  }).catch(err=>{ setStatus('warn','調整失敗（'+err.message+'）。'); });
+  }).catch(err=>{ settleRun('warn','調整失敗（'+err.message+'）。已停止——下面係引擎最後真實結果。'); });
 }
 $('btnStopRefine').addEventListener('click',()=>{ stopRefine=true; $('btnStopRefine').classList.add('hidden'); setStatus('info','已停止自動調整。'); });
 $('btnNotesAdjust').addEventListener('click',manualAdjust);
 $('btnCopyReport').addEventListener('click',()=>{ const t=lastReportText||($('reportBody').textContent||''); if(!t.trim()){ setStatus('warn','未有報告可複製。'); return; } const done=()=>setStatus('ok','已複製策劃報告——可以貼俾領隊／我睇。'); if(navigator.clipboard&&navigator.clipboard.writeText){ navigator.clipboard.writeText(t).then(done).catch(()=>{ fallbackCopy(t); done(); }); } else { fallbackCopy(t); done(); } });
-$('btnToggleMap').addEventListener('click',()=>{ const w=$('mapwrap'); const hidden=w.style.display==='none'; w.style.display=hidden?'':'none'; $('btnToggleMap').textContent=hidden?'🗺 隱藏互動地圖（簡潔视图：只看大圖＋結果＋報告）':'🗺 顯示互動地圖（拖曳 CP／高程剖面／GPX）'; });
+/* Phase 3.25：引擎預設完全隱藏；出錯時先露「展開引擎除錯」掣。 */
+$('btnEngineDebug').addEventListener('click',()=>{
+  const w=$('mapwrap'); const off=w.classList.toggle('engine-offscreen');
+  $('btnEngineDebug').textContent=off?'🔧 展開引擎除錯':'🔧 收起引擎（返回簡潔视图）';
+  if(!off) w.scrollIntoView({block:'nearest'});
+});
+$('btnProfilePng').addEventListener('click',downloadProfilePng);
+$('btnCopySchedule').addEventListener('click',()=>{
+  if(!lastScheduleText){ setStatus('warn','未有路程表可以複製。'); return; }
+  copyText(lastScheduleText,'已複製路程表。');
+});
 /* Phase 3.24：領隊對話＋GPX 抄路線 */
 $('btnChatSend').addEventListener('click',()=>chatSend($('chatInput').value));
 $('chatInput').addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); chatSend($('chatInput').value); } });
@@ -1341,13 +1499,54 @@ $('btnGpxImport').addEventListener('click',()=>{ void importGpx(); });
 $('btnGpxToAi').addEventListener('click',()=>{ void gpxToAi(); });
 $('btnLeaderChat').addEventListener('click',openLeaderChat);
 /* 將而家嘅真實結果帶入對話，俾用戶同領隊傾點改（engine 失敗／想微調時用）。 */
+/* ═══════════════ Phase 3.25：領隊識改——完整狀態回灌＋保留對話＋失敗自動入對話 ═══════════════ */
+function leaderContextExtra(r){
+  const w=daylightWindowJS({bufferMin:bufferFromForm()});
+  let pairs=[]; try{ pairs=detectBacktrack(r); }catch(_){ pairs=[]; }
+  return {backPairs:pairs,cleanRemoved:[...cleanRemoved],fixedLabels:fixedLabels||[],
+    daylight:{start:hhmmJS(w.startMin),end:hhmmJS(w.endMin),availableMin:w.availableMin}};
+}
+/* 保持 user／model 交替：連續 user 內容合併入上一個 turn，唔會整壞 Gemini contents 協議 */
+function pushLeaderUser(text){
+  const last=leaderContents[leaderContents.length-1];
+  if(last&&last.role==='user'){ last.parts[0].text+='\n\n'+text; return; }
+  leaderContents.push({role:'user',parts:[{text}]});
+}
+/* 引擎每次出新真實數字 → 自動回灌對話（只在已開對話時；唔主動打擾） */
+function feedLeaderResult(r){
+  if(!leaderContents.length||!r) return;
+  pushLeaderUser('[引擎最新真實結果 — 呢個係事實，唔係你嘅預算]\n'+resultDigestJS(r,pendingPlan,leaderContextExtra(r)));
+  chatAdd('leader','📊 引擎最新真實數字已入對話：'+(r.total.distanceM/1000).toFixed(2)+' km／上 '+r.total.ascentM+' m／'+fmtMin(r.total.estimatedMovingMinutes)+'。你講想點改，我按呢個事實諗。');
+}
+/* engine 失敗／refine 收斂唔到 → 自動開一個對話 turn 叫領隊解釋＋提選項（唔再靜默 retry） */
+function autoLeaderOnFailure(reason){
+  if(leaderAutoTried||!lastResult) return;
+  leaderAutoTried=true;
+  if(!leaderForm){ const b=buildLeaderSpec(); leaderForm=b.form; leaderSpec=b.spec; }
+  $('chatPanel').classList.remove('hidden');
+  $('btnLeaderChat').classList.remove('hidden');
+  chatAdd('leader','⚠️ '+escRep(reason)+'——我叫領隊解釋一下，同時俾幾個可行選項你揀。');
+  pushLeaderUser(GEN_RULES+'\n\n'+leaderSpec+'\n\n[引擎真實結果]\n'+resultDigestJS(lastResult,pendingPlan,leaderContextExtra(lastResult))
+    +'\n\n[情況] '+reason+'\n請用 verdict=clarify：say 用人話解釋卡喺邊（引用上面真實數字），ask 問用戶想點取捨，suggest／options 俾 2–4 個具體可行選項（例如改邊個營地／減邊日里數／換邊個交通點）。'
+    +'唔好靜靜雞改用戶鎖定嘅點；唔好虛構數字。若你肯定有一個明顯更好嘅修法，可以同時 verdict=ok 俾 plan。');
+  leaderRound=0; leaderFormatRetries=0;
+  void leaderTurn();
+}
+
 function openLeaderChat(){
   if(!lastResult){ setStatus('warn','先計咗路，先可以同領隊傾。'); return; }
   if(!leaderForm){ const b=buildLeaderSpec(); leaderForm=b.form; leaderSpec=b.spec; }
-  $('chatThread').innerHTML='';
-  chatAdd('leader', escRep('而家條路線：'+resultSummary(lastResult)+'\n你想點改？或者有咩諗唔通，我同你傾。'));
-  leaderContents=[{role:'user',parts:[{text:GEN_RULES+'\n\n'+leaderSpec+'\n\n[而家真實結果] '+resultSummary(lastResult)+'\n用戶想同你傾點改／有咩問題。請俾意見；要改路線就輸出 plan（verdict=ok），要問就 verdict=clarify。'}]}];
-  leaderRound=0; leaderTrigRetried=false; leaderFormatRetries=0;
+  const digest=resultDigestJS(lastResult,pendingPlan,leaderContextExtra(lastResult));
+  /* Phase 3.25：有歷史就延續（唔再抹走）；冇就開新對話。 */
+  if(leaderContents.length){
+    pushLeaderUser('[用戶返嚟傾點改；以下係引擎最新真實結果]\n'+digest);
+    chatAdd('leader','📊 已更新引擎真實數字（'+(lastResult.total.distanceM/1000).toFixed(2)+' km／上 '+lastResult.total.ascentM+' m）。接住之前嘅對話，你講想點改。');
+  } else {
+    $('chatThread').innerHTML='';
+    chatAdd('leader','而家條路線：'+(lastResult.total.distanceM/1000).toFixed(2)+' km／爬升 '+lastResult.total.ascentM+' m／'+fmtMin(lastResult.total.estimatedMovingMinutes)+'。你想點改？或者有咩諗唔通，我同你傾。');
+    leaderContents=[{role:'user',parts:[{text:GEN_RULES+'\n\n'+leaderSpec+'\n\n'+digest+'\n\n用戶想同你傾點改／有咩問題。請按上面真實數字俾意見；要改路線就輸出 plan（verdict=ok），要問就 verdict=clarify。'}]}];
+  }
+  leaderTrigRetried=false; leaderFormatRetries=0;
   renderChatOptions([]);
   setStatus('info','同領隊傾——佢會按真實結果俾意見／改路。');
   $('chatInput').focus();
@@ -1367,13 +1566,9 @@ function renderResult(r){
     +'<div class="stat"><div class="v">'+r.total.descentM+'</div><div class="l">下降 m</div></div>'
     +'<div class="stat"><div class="v">'+fmtMin(r.total.estimatedMovingMinutes)+'</div><div class="l">估算行進時間</div></div>'
     +'</div>';
+  if(r.naismith){ h+='<div class="muted" style="margin-top:6px"> 時間由 DrawTheRoute 引擎按你嘅設定計算：步速 '+r.naismith.baseSpeedKmh+' km/h／上升每20m '+r.naismith.ascentPer20m+' 分／下降每20m '+r.naismith.descentPer20m+' 分。距離／爬升／下降係引擎真實數字，唔受步速影響。</div>'; }
   const days=r.days||[];
   if(days.length){ h+='<table style="margin:8px 0"><tr><th>日</th><th>距離 km</th><th>爬升 m</th><th>下降 m</th><th>估算時間</th></tr>'+days.map(d=>'<tr><td>第'+d.day+'日</td><td>'+(d.distanceM/1000).toFixed(2)+'</td><td>'+d.ascentM+'</td><td>'+d.descentM+'</td><td>'+fmtMin(d.estimatedMovingMinutes)+'</td></tr>').join('')+'</table><div class="muted">↑ DTR 真實每日數字（對照 AI 報告；報告只係佢嘅預算／意圖，唔係事實）。</div>'; }
-  if(r.days&&r.days.length){
-    h+='<table><tr><th>日</th><th>距離</th><th>爬升</th><th>時間</th></tr>';
-    r.days.forEach(d=>{ h+='<tr><td>第 '+d.day+' 日</td><td>'+(d.distanceM/1000).toFixed(2)+' km</td><td>'+d.ascentM+' m</td><td>'+fmtMin(d.estimatedMovingMinutes)+'</td></tr>'; });
-    h+='</table>';
-  }
   if(pendingPlan){
     const pts=[pendingPlan.start,...(pendingPlan.waypoints||[])];
     h+='<div style="font-weight:700;color:var(--green-d);margin:10px 0 4px">📍 路線 CP 清單</div>';
@@ -1408,6 +1603,145 @@ function renderResult(r){
   h+='<div class="muted" style="margin-top:8px">⚠ 結果只供參考，出發前請由領隊核實。source: '+r.source+' · engine '+r.engineVersion+'</div>';
   $('resultBody').innerHTML=h;
 }
+/* ═══════════════ Phase 3.25：插件輸出（步速／橫切面／路程表）＋永遠有圖 ═══════════════ */
+function naismithFromForm(){
+  return clampNaismithJS({baseSpeedKmh:$('fSpeed').value,ascentPer20m:$('fAsc20').value,descentPer20m:$('fDesc20').value});
+}
+function bufferFromForm(){ const v=parseFloat($('fBuffer').value); return Number.isFinite(v)?Math.min(180,Math.max(0,v)):60; }
+
+/* 橫切面：完全用 DTR 回傳嘅 profile（＝DTR 原生 ElevationChart 同一份數據）。
+   插件只負責畫，唔自己估海拔、唔再 call 第二個高程來源。 */
+function renderProfile(r){
+  const panel=$('profilePanel'), body=$('profileBody');
+  const prof=r&&r.profile;
+  const st=profileStatsJS(prof);
+  if(!st){ panel.classList.add('hidden'); body.innerHTML=''; lastProfileSvg=''; return; }
+  const W=1000,H=320,PL=52,PR=16,PT=18,PB=34;
+  const iw=W-PL-PR, ih=H-PT-PB;
+  const maxD=Math.max(1,st.distanceM);
+  const lo=Math.floor((st.minElevationM-20)/50)*50, hi=Math.ceil((st.maxElevationM+20)/50)*50;
+  const span=Math.max(50,hi-lo);
+  const X=d=>PL+(d/maxD)*iw, Y=e=>PT+ih-((e-lo)/span)*ih;
+  const dayColors=['#16a34a','#0ea5e9','#a855f7','#f59e0b','#ef4444','#14b8a6','#6366f1'];
+  const dayColor=d=>dayColors[(Math.max(1,d)-1)%dayColors.length];
+  let s='<svg viewBox="0 0 '+W+' '+H+'" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="海拔剖面">';
+  s+='<rect x="0" y="0" width="'+W+'" height="'+H+'" fill="#ffffff"/>';
+  // 每日底色分帶
+  st.days.forEach(d=>{
+    const pts=prof.filter(p=>p.day===d);
+    if(!pts.length) return;
+    const x1=X(pts[0].distanceM), x2=X(pts[pts.length-1].distanceM);
+    s+='<rect x="'+x1.toFixed(1)+'" y="'+PT+'" width="'+Math.max(0,x2-x1).toFixed(1)+'" height="'+ih+'" fill="'+dayColor(d)+'" opacity="0.06"/>';
+    s+='<text x="'+((x1+x2)/2).toFixed(1)+'" y="'+(PT+12)+'" font-size="11" fill="'+dayColor(d)+'" text-anchor="middle">第'+d+'日</text>';
+  });
+  // y 軸刻度
+  const step=span<=200?50:(span<=500?100:200);
+  for(let e=Math.ceil(lo/step)*step;e<=hi;e+=step){
+    const y=Y(e);
+    s+='<line x1="'+PL+'" y1="'+y.toFixed(1)+'" x2="'+(W-PR)+'" y2="'+y.toFixed(1)+'" stroke="#e5e7eb" stroke-width="1"/>';
+    s+='<text x="'+(PL-6)+'" y="'+(y+4).toFixed(1)+'" font-size="10.5" fill="#6b7280" text-anchor="end">'+e+'</text>';
+  }
+  // x 軸刻度（每 2km 或自動）
+  const kmTotal=maxD/1000, kStep=kmTotal<=6?1:(kmTotal<=15?2:(kmTotal<=35?5:10));
+  for(let k=0;k<=kmTotal+1e-9;k+=kStep){
+    const x=X(k*1000);
+    s+='<line x1="'+x.toFixed(1)+'" y1="'+(PT+ih)+'" x2="'+x.toFixed(1)+'" y2="'+(PT+ih+4)+'" stroke="#9ca3af"/>';
+    s+='<text x="'+x.toFixed(1)+'" y="'+(PT+ih+16)+'" font-size="10.5" fill="#6b7280" text-anchor="middle">'+k+'</text>';
+  }
+  s+='<text x="'+(W-PR)+'" y="'+(H-6)+'" font-size="10.5" fill="#6b7280" text-anchor="end">里程 km</text>';
+  s+='<text x="10" y="12" font-size="10.5" fill="#6b7280">海拔 m</text>';
+  // 面積＋線
+  const line=prof.map(p=>X(p.distanceM).toFixed(1)+','+Y(p.elevationM).toFixed(1)).join(' ');
+  s+='<polyline points="'+X(prof[0].distanceM).toFixed(1)+','+(PT+ih)+' '+line+' '+X(prof[prof.length-1].distanceM).toFixed(1)+','+(PT+ih)+'" fill="#16a34a" opacity="0.13" stroke="none"/>';
+  s+='<polyline points="'+line+'" fill="none" stroke="#15803d" stroke-width="1.9" stroke-linejoin="round"/>';
+  // 每段邊界（＝CP／營地位置）
+  const seen=new Set();
+  prof.forEach(p=>{
+    const key=p.legIndex;
+    if(seen.has(key)) return; seen.add(key);
+    if(p.legIndex===0) return;
+    const x=X(p.distanceM);
+    s+='<line x1="'+x.toFixed(1)+'" y1="'+PT+'" x2="'+x.toFixed(1)+'" y2="'+(PT+ih)+'" stroke="#9ca3af" stroke-width="1" stroke-dasharray="3 3"/>';
+  });
+  // CP 地名（用 legs 嘅 to.label，跟里程）
+  let cum=0;
+  (r.legs||[]).forEach(l=>{
+    cum+=l.distanceM;
+    const x=X(Math.min(cum,maxD));
+    const isCamp=pendingPlan&&(pendingPlan.waypoints||[]).some(w=>w.role==='overnight'&&w.label===(l.to&&l.to.label));
+    s+='<circle cx="'+x.toFixed(1)+'" cy="'+Y(prof.reduce((best,p)=>Math.abs(p.distanceM-cum)<Math.abs(best.distanceM-cum)?p:best,prof[0]).elevationM).toFixed(1)+'" r="'+(isCamp?4.2:2.8)+'" fill="'+(isCamp?'#b45309':'#15803d')+'"/>';
+    if(isCamp) s+='<text x="'+x.toFixed(1)+'" y="'+(PT+ih-6)+'" font-size="10.5" fill="#b45309" text-anchor="middle">🏕'+escRep(String((l.to&&l.to.label)||''))+'</text>';
+  });
+  s+='</svg>';
+  lastProfileSvg=s;
+  const legend=st.days.map(d=>'<span><i style="background:'+dayColor(d)+'"></i>第'+d+'日</span>').join('')
+    +'<span><i style="background:#b45309"></i>過夜營地</span>';
+  body.innerHTML='<div class="profilewrap">'+s+'</div><div class="proflegend">'+legend+'</div>'
+    +'<div class="muted" style="margin-top:6px">最高 '+st.maxElevationM+' m／最低 '+st.minElevationM+' m／'+(st.distanceM/1000).toFixed(2)+' km／'+st.points+' 個取樣點。'
+    +'數據來自 DrawTheRoute 引擎（BRouter 海拔／SRTM30m），同 DTR 原生橫切面同一份；虛線＝CP 分段邊界。</div>';
+  panel.classList.remove('hidden');
+}
+function downloadProfilePng(){
+  if(!lastProfileSvg){ setStatus('warn','未有剖面圖可以下載。'); return; }
+  try{
+    const svgBlob=new Blob([lastProfileSvg],{type:'image/svg+xml;charset=utf-8'});
+    const url=URL.createObjectURL(svgBlob);
+    const img=new Image();
+    img.onload=()=>{
+      try{
+        const c=document.createElement('canvas'); c.width=2000; c.height=640;
+        const ctx=c.getContext('2d'); ctx.fillStyle='#fff'; ctx.fillRect(0,0,c.width,c.height);
+        ctx.drawImage(img,0,0,c.width,c.height);
+        const a=document.createElement('a'); a.download='DrawTheRoute-橫切面.png'; a.href=c.toDataURL('image/png'); a.click();
+        setStatus('ok','已下載橫切面圖。');
+      }catch(err){ setStatus('warn','剖面圖轉 PNG 失敗（'+err.message+'）。可以直接截圖。'); }
+      finally{ URL.revokeObjectURL(url); }
+    };
+    img.onerror=()=>{ URL.revokeObjectURL(url); setStatus('warn','剖面圖轉 PNG 失敗。可以直接截圖。'); };
+    img.src=url;
+  }catch(err){ setStatus('warn','剖面圖下載失敗（'+err.message+'）。'); }
+}
+/* 路程表：階段 B——路線定咗先編小休／午餐，再核天黑前到營。時間全部由 DTR 每段真實分鐘砌成。 */
+function renderSchedule(r){
+  const panel=$('schedulePanel'), body=$('scheduleBody');
+  if(!r||!(r.legs||[]).length){ panel.classList.add('hidden'); body.innerHTML=''; lastScheduleText=''; return; }
+  const w=daylightWindowJS({bufferMin:bufferFromForm()});
+  const scheds=schedulesFromResultJS(r,w);
+  if(!scheds.length){ panel.classList.add('hidden'); body.innerHTML=''; lastScheduleText=''; return; }
+  let h='', txt='DrawTheRoute 路程表（日出起步；天黑前 '+hhmmJS(w.endMin)+' 到營）\n';
+  scheds.forEach(sc=>{
+    h+='<div class="schedday"><div class="schedhead">第 '+sc.day+' 日：'+sc.start+' 起步 → '+sc.arrive+' 到達'
+      +'（步行 '+fmtMin(sc.movingMinutes)+'＋小休／午餐 '+fmtMin(sc.breakMinutes)+'）'
+      +(sc.fit?'':' <span class="schedtight">⚠ 呢日太緊：超出天黑前到營時限</span>')+'</div>';
+    h+='<table><tr><th>時間</th><th>事項</th><th>地點</th><th>停留</th></tr>';
+    sc.events.forEach(ev=>{
+      h+='<tr class="evrow ev-'+ev.type+'"><td>'+ev.time+'</td><td>'+ev.type+'</td><td>'+escRep(ev.place)+'</td><td>'+(ev.minutes?ev.minutes+' 分':'—')+'</td></tr>';
+    });
+    h+='</table></div>';
+    txt+='\n第 '+sc.day+' 日：'+sc.start+' 起步 → '+sc.arrive+' 到達（步行 '+fmtMin(sc.movingMinutes)+'＋休息 '+fmtMin(sc.breakMinutes)+'）'+(sc.fit?'':' ⚠ 呢日太緊')+'\n';
+    sc.events.forEach(ev=>{ txt+='  '+ev.time+'  '+ev.type+'  '+ev.place+(ev.minutes?('（'+ev.minutes+' 分）'):'')+'\n'; });
+  });
+  h+='<div class="muted" style="margin-top:8px">日照窗口：'+hhmmJS(w.sunriseMin)+' 日出 → '+hhmmJS(w.sunsetMin)+' 日落，扣 '+w.bufferMin+' 分鐘延誤 buffer ⇒ '+hhmmJS(w.endMin)+' 前必須到營。'
+    +'小休預設每 75 分鐘 10 分鐘、午餐 45 分鐘（領隊建議，可改）；步行分鐘由 DTR 按你嘅步速計。全程負重自攜。</div>';
+  body.innerHTML=h; lastScheduleText=txt;
+  panel.classList.remove('hidden');
+}
+/* 永遠有圖：任何終止路徑（成功／不合格／計路錯誤／逾時／AI 失敗／停止）都要留下可睇嘅輸出。
+   之前只有「成功且唔再 refine」先截圖 → 失敗路徑永久留 spinner＋冇大圖。 */
+function settleRun(statusKind,statusMsg){
+  if(statusMsg) setStatus(statusKind||'warn',statusMsg);
+  $('btnStopRefine').classList.add('hidden');
+  $('btnEngineDebug').classList.remove('hidden');
+  refreshBusy();
+  if(lastResult){ renderResult(lastResult); renderProfile(lastResult); renderSchedule(lastResult); }
+  else {
+    $('resultPanel').classList.remove('hidden');
+    $('resultBody').innerHTML='<div class="status bad">✗ 引擎未能完成計路，所以冇真實數字。<b>唔好當呢次係答案。</b><br>'
+      +'下面大圖（如果畫到）只係引擎最後畫到嘅路段，可能係部分路線；請改 CP／改表格再計，或者展開引擎除錯。</div>';
+  }
+  requestSnapshot();
+}
+
 function fmtMin(m){ if(m==null) return '—'; const h=Math.floor(m/60), mm=Math.round(m%60); return h>0?(h+' 小時 '+mm+' 分'):(mm+' 分'); }
 
 /* ═══════════════ 地圖大圖（向 DTR 攞 PNG，解決 iframe 太細） ═══════════════ */
@@ -1419,6 +1753,9 @@ function resetStaleUi(){
   $('mapImagePanel').classList.add('hidden'); $('mapImageBody').innerHTML='';
   $('reportPanel').classList.add('hidden'); $('reportBody').innerHTML=''; lastReportText='';
   $('resultPanel').classList.add('hidden');
+  $('profilePanel').classList.add('hidden'); $('profileBody').innerHTML=''; lastProfileSvg='';
+  $('schedulePanel').classList.add('hidden'); $('scheduleBody').innerHTML=''; lastScheduleText='';
+  leaderAutoTried=false;
   if(optionsTimer){ clearTimeout(optionsTimer); optionsTimer=null; }
   pendingOptions=null;
 }

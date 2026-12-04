@@ -182,7 +182,7 @@ test('Phase 3.8：貼路失敗＝可修理失敗（自動替換離網 CP），�
 test('Phase 3.8 maybeRefine 決策：fallback 触发修理／auto-off 標不合格／到上限標不合格／全貼路達標', () => {
   const src = html.slice(html.indexOf('function resultSummary'), html.indexOf('/* 手動：'));
   const factory = new Function('deps',
-    'const {pendingPlan,stopRefine,currentNamePlan,notes,fixedLabels,originalRequest,setStatus,setConn,refineCap,callGemini,applyAdjust,$}=deps;'
+    'const {pendingPlan,stopRefine,currentNamePlan,notes,fixedLabels,originalRequest,setStatus,setConn,refineCap,callGemini,applyAdjust,$,settleRun,autoLeaderOnFailure}=deps;'
     + 'let refineRound=deps.refineRound;' + src + ';return {maybeRefine,resultSummary};');
   const badResult = { total: { distanceM: 20000 }, days: [], fallbackUsed: true, criteria: [],
     legs: [{ snapped: false, from: { label: '北潭涌' }, to: { label: '萬宜水庫西壩' } }, { snapped: true, from: { label: '萬宜水庫西壩' }, to: { label: '上窰' } }] };
@@ -190,7 +190,7 @@ test('Phase 3.8 maybeRefine 決策：fallback 触发修理／auto-off 標不合�
     legs: [{ snapped: true, from: { label: 'a' }, to: { label: 'b' } }] };
   function run(result, over) {
     over = over || {};
-    const calls = { status: [], prompts: [] };
+    const calls = { status: [], prompts: [], settled: [], autoLeader: [] };
     const deps = {
       pendingPlan: over.plan || { targetTotalKm: 40, constraints: { targetDistanceToleranceKm: 2 } },
       stopRefine: false, currentNamePlan: { waypoints: [] }, notes: () => '', fixedLabels: ['北潭涌'], originalRequest: '',
@@ -199,6 +199,9 @@ test('Phase 3.8 maybeRefine 決策：fallback 触发修理／auto-off 標不合�
       refineCap: () => (over.cap != null ? over.cap : 3),
       callGemini: p => { calls.prompts.push(p); return Promise.resolve({ waypoints: [] }); },
       applyAdjust: () => ({ ok: true }),
+      /* Phase 3.25：終止路徑一律 settleRun（永遠有圖）；不合格／收斂唔到 → autoLeaderOnFailure */
+      settleRun: (c, m) => { calls.settled.push([c, m]); calls.status.push([c, m]); },
+      autoLeaderOnFailure: (why) => calls.autoLeader.push(why),
       $: id => (id === 'autoRefine' ? { checked: over.auto !== false } : { classList: { add() {}, remove() {} } })
     };
     const api = factory(deps);
@@ -316,7 +319,7 @@ test('Phase 3.11：版號可見＋導師 persona＋起終點交通可達＋繞�
   assert.ok(t, 'title 要有版號');
   assert.ok(b, 'header 要有版號 badge');
   assert.equal(t[1], b[1], 'title 同 badge 版號要一致');
-  assert.equal(t[1], '3.24', '而家係 v3.24');
+  assert.equal(t[1], '3.25', '而家係 v3.25');
   // 導師 persona
   assert.ok(html.includes('資深遠足導師／領隊'), 'GEN 要以資深遠足導師／領隊身份策劃');
   assert.ok(html.includes('切實可行'), '要強調切實可行');
@@ -338,7 +341,7 @@ test('Phase 3.11：版號可見＋導師 persona＋起終點交通可達＋繞�
 test('Phase 3.12：blacklist 被移除點（嚴禁加返）＋跨海安全移除唔设 cap＋reset 語義', () => {
   // blacklist prompt（auto-refine＋manual 兩處）
   assert.ok(html.includes('已被系统確定性移除（離網／跨海／掘頭），嚴禁再加返'), 'refine prompt 要有 blacklist 嚴禁加返');
-  assert.equal((html.match(/嚴禁再加返/g) || []).length, 2, 'auto-refine 同 manual 兩處都要有 blacklist');
+  assert.equal((html.match(/嚴禁再加返/g) || []).length, 3, 'auto-refine／manual／3.25 領隊 digest 三處都要有 blacklist');
   assert.ok(html.includes('let cleanRemoved=new Set();'), '要有 cleanRemoved 聲明');
   // reset 語義：3 個新計劃入口 reset；applyAdjust（每輪 refine）唔 reset（blacklist 要跨回合保留）
   assert.equal((html.match(/cleanRemoved=new Set\(\);/g) || []).length, 5, '1 聲明＋4 入口 reset＝5（runPlan／finalizeLeaderPlan／importGpx／confirm）');
@@ -526,7 +529,7 @@ test('Phase 3.16 水浪窩官方優先：AI 俾錯座標都用官方營地座標
 });
 
 test('Phase 3.17：DTR 繞路清單橋（route:options）＋AI 只揀唔估＋insertDetours', () => {
-  assert.ok(html.includes("send('route:options',{baseLegs,candidates},uuid());"), 'Canvas 要送 route:options');
+  assert.ok(html.includes("send('route:options',{baseLegs,candidates,naismith:naismithFromForm()},uuid());"), 'Canvas 要送 route:options（3.25：連步速設定，同主結果一致）');
   assert.ok(html.includes("d.type==='route:options-result'"), 'Canvas 要接 options-result');
   assert.ok(html.includes('function buildCandidatePool'), '要有候選 pool（DP/trig/gazetteer 近骨架）');
   assert.ok(html.includes('const PICK_RULES='), '要有 PICK_RULES（AI 只揀）');
@@ -557,8 +560,12 @@ test('Phase 3.18：options watchdog＋報告複製/常駐＋互動地圖 toggle�
   assert.ok(html.includes('id="btnCopyReport"'), '報告要有複製 button');
   assert.ok(html.includes('function fallbackCopy('), '要有 clipboard fallback');
   assert.ok(html.includes('AI 今次冇返回策劃報告'), '冇報告都要常駐 panel（搵得到）');
-  assert.ok(html.includes('id="btnToggleMap"'), '要有互動地圖 toggle');
-  assert.ok(html.includes('id="mapwrap"'), 'mapwrap 要有 id 供 toggle');
+  /* Phase 3.25：引擎完全隱藏（用戶要求）——唔再有可見 toggle，改為除錯掣＋off-screen class */
+  assert.ok(html.includes('id="btnEngineDebug"'), '要有引擎除錯掣（出錯先露）');
+  assert.ok(html.includes('id="mapwrap"'), 'mapwrap 要有 id 供除錯展開');
+  assert.ok(html.includes('class="mapwrap engine-offscreen"'), '引擎預設完全隱藏');
+  assert.ok(html.includes('.engine-offscreen{position:fixed'), '隱藏要用 off-screen（保留真實尺寸，唔改引擎行為），唔係 display:none');
+  assert.ok(!html.includes('id="btnToggleMap"'), '舊 toggle 要移除');
 });
 
 test('Phase 3.19：只守用戶約束（唔自己加爬升上限）＋營地錨定＋相鄰營地中日環線＋報告一致＋真實每日摘要', () => {

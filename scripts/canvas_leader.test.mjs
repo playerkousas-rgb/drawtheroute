@@ -73,7 +73,7 @@ test('Canvas 3.24 接線：chat／GPX panel＋search tools＋model 升級＋預�
   assert.ok(html.includes('leaderContents'), '要 multi-turn 對話');
   assert.ok(html.includes('function importGpx('), '要有 GPX 匯入');
   assert.ok(html.includes('function gpxToAi('), '要有 GPX 交 AI 改');
-  assert.ok(html.includes('v3.24'), '版本 v3.24');
+  assert.ok(html.includes('v3.25'), '版本 v3.25');
   // GEN_RULES 輸出協議＋預檢＋上網＋抄路線
   assert.ok(html.includes('【輸出協議】'), 'GEN_RULES 要有輸出協議');
   assert.ok(html.includes('【預檢】'), 'GEN_RULES 要有預檢');

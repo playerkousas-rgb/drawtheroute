@@ -48,6 +48,14 @@ Agent（Claude Desktop／任何 MCP client）config 指去 `npm run mcp` 即可�
 ```
 - 路線 A（Canvas／web，唔使 agent）：`https://drawtheroute-yd8p.vercel.app`。
 
+## Phase 3.25 — DTR 係基準，Gemini 係插件（bridge 1.1.0 additive）
+用戶定調：**DTR 係所有嘢嘅基準，Gemini 係可有可無嘅插件** ⇒ 唔准改 DTR 行為。
+- bridge **純增量**：`route:result` 多可選 `profile`（DTR 已計好嘅 elevationProfile，之前計完即棄）＋`naismith`；`route:plan`／`route:options` 收可選 `naismith`（per-request，唔改 App state／UI）。冇帶＝預設 3.5／7／2，行為同 1.0.0 完全一致。BRIDGE_VERSION 1.1.0。
+- `src/App.tsx`／hooks／components／services／lib **零改動**。
+- Canvas 插件新增：步速／上落20m 需時輸入（交 DTR 計）、路程表（parity MCP buildDaySchedule）、SVG 橫切面（食 DTR profile，唔自己 call 高程 API）、引擎完全隱藏、**任何失敗路徑都照出大圖**、領隊完整 digest＋保留對話＋失敗自動入對話。
+- MCP 側今輪無改動（仍 v3.24.0／20 tools）；`import_gpx`／`preflight_camps` 照用。
+- 驗證：BUILD_OK；**122/122**（+embed6＋canvas_output9＋canvas_runtime6）；slim 17/17。首次有 jsdom runtime 測試。
+
 ## Phase 3.24 — 領隊 agent 升級（識預判／識講嘢／識上網／識抄真實路線）
 盲點：一直當 Gemini 係「一次性 JSON 產生器」，但佢本質係識對話、識上網、識研究嘅 LLM。呢個 phase 放返佢把口＋俾佢工具，DTR 做驗證網。
 - **識預判（Phase 0）**：由 AFCD 官方 siteId prefix 推導陸塊（SKW/SKE/MOS/PC/PSL/SM/TL/TMS＝新界相連；LN/LS＝大嶼山；PCE/TLF＝離島）。相連兩晚營地隔海（西貢＋大嶼山）＝行唔通，**未 call BRouter 就回 `needs_input`＋blockers＋同陸塊官方替代**（`preflight_camps`／orchestrator 自動）。只挑戰明顯矛盾，唔發明約束；單離島行程合法。

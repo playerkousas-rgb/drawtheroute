@@ -550,3 +550,45 @@ LLM 搵錯／抄錯→gazetteer（營地只收官方）／BRouter 貼路（CP �
 
 ### 驗證
 BUILD_OK＋slim 全綠；**101/101**（gate9+contract11+embed15+gazetteer34+MCP4+session3+api3+transport5+canvas_transport4+landmass5+gpx4+canvas_leader4）。
+
+## Phase 3.25 — DTR 係基準，Gemini 係插件（永遠有圖／步速／路程表／橫切面／領隊識改）
+
+用戶三個痛點：①成日睇唔到結果 ②結果唔啱，同 Gemini 講完佢都唔知點改 ③iframe 作用不大，只需要步速／上落20m 需時＋路程表＋橫切面，而且**就算失敗都要見到大圖**。
+用戶定調：**「DTR 呢個先係所有既基準，GEMINI 係可有可無的插件」** ⇒ 唔准改 DTR 行為。
+
+### 先更正一個誤判
+DTR **全程有海拔**，原生橫切面就係靠佢：BRouter 回 `ele`（useRouteManager）／貼唔到路用 SRTM30m（useElevation）→ `RoutePoint.elevation` → `analyzeSegments()` 砌 `elevationProfile` → `App.tsx` 傳俾 `ElevationChart`。
+冇海拔嘅只係**bridge 出口**：`embedBridge.buildResult` 只解構 `{stats, analyzedSegments}`，`elevationProfile` 計完即棄；`sampleGeom` 只 push `[lat,lng]`；`LegResult.geometry` 型別係二元組。
+⇒ 唔需要第二個高程來源（會 drift），只需要**唔好丟棄**。
+
+### 兩個 additive 接駁（用戶明確批准；DTR 行為零改變）
+- **輸出**：`RouteResult.profile?: ProfilePoint[]`（distanceM／elevationM／day／legIndex），取樣上限 `LIMITS.MAX_PROFILE_POINTS=600`，每段邊界必保留。數據＝DTR 原生 ElevationChart 同一份。
+- **輸入**：`route:plan`／`route:options` 收可選 `naismith`（`NaismithOverride`）。`parseNaismithOverride` 夾值（0.5–12 km/h／0–60 分），非數字→預設，永不除零／NaN。**per-request scope**：唔改 `depsRef`／App state／UI；冇帶＝DTR 預設 3.5／7／2，數字同 1.0.0 完全一致。
+- `RouteResult.naismith` 回傳今次實際用嘅設定，插件如實顯示。BRIDGE_VERSION 1.0.0→**1.1.0**（additive）。
+- **時間由 DTR 自己計**，唔係 Canvas 算 —— 更符合「DTR 係基準」。
+- `src/App.tsx`／`hooks/`／`components/`／`services/`／`lib/` **一個字都冇改**。
+
+### 痛點①／④：永遠有圖（100% 係 Canvas bug，唔關 DTR）
+查明 `useBRouter` 出錯係 catch→return null，`buildSegment` 收到 null 就直線備援，`useElevation` catch→0 ⇒ **planRoute 幾乎唔會 throw，DTR 一定 publish segments**。所以地圖一定有嘢畫。
+真正病根：Canvas 只有「成功且唔再 refine」先截圖。以下路徑全部冇截圖＋留死 spinner：`route:error`（仲主動 clear snapDelayTimer）、150s 計路逾時、60s options 逾時、refine AI `.catch`、manual AI `.catch`、detour pick `.catch`、applyAdjust 失敗、用戶停止。
+⇒ 新 `settleRun(kind,msg)`：統一收尾——更新狀態／露除錯掣／有 result 就重繪結果＋剖面＋路程表，冇 result 就出**誠實失敗面板**（「引擎未能完成計路…唔好當呢次係答案」），**一律 `requestSnapshot()`**。八條路徑全部接線。
+另刪 `renderResult` 重複印嘅每日表（原本印兩次）。
+
+### 痛點③：插件自己出四樣嘢
+- **步速輸入**：`fSpeed`／`fAsc20`／`fDesc20`（＋`fBuffer` 日照 buffer），送俾引擎計。
+- **路程表**：`buildDayScheduleJS`（port MCP `itinerary.ts`，parity test 逐項對齊）＋`schedulesFromResultJS` 按日分組。日出起步／每 75 分鐘小休 10 分／午餐 45 分／天黑前−buffer 到營；塞唔落誠實標「呢日太緊」。可複製。
+- **橫切面圖**：`renderProfile` 用 `r.profile` 畫 SVG——每日底色分帶、y 軸海拔刻度、x 軸里程、CP 分段虛線、🏕營地標記、最高／最低統計；可下載 PNG。冇 profile（舊 bridge）→ 靜靜隱藏，向後兼容。**Canvas 唔准自己 call 高程 API**（測試斷言）。
+- **iframe 完全隱藏**（用戶選擇）：`.engine-offscreen` 用 off-screen fixed 定位＋保留 1280×900 真實尺寸，**唔用 display:none**（避免 Leaflet 容器 0×0 改變引擎行為）。平時只見「⚙️ 引擎喺背景運行」；出錯先露「🔧 展開引擎除錯」。
+
+### 痛點②：領隊識改
+病根：`resultSummary` 只餵總距離＋每日爬升＋斷路名 ⇒ Gemini 冇 CP 清單、冇每段數字、冇回頭路、冇準則 gap、冇黑名單，**根本唔知條路線係乜**。而自動 refine 嘅 prompt 反而齊 → 對話路徑笨過自動路徑。再加 `openLeaderChat` 每次抹走 `leaderContents`、`finalizeLeaderPlan` 一出 plan 就 hideChat ⇒ 盲改。
+- **`resultDigestJS`**：CP 清單（名／role／座標）＋每段 km／上／落／分／貼路＋每日＋目標差距（「短咗 7.60 km（要加路）」）＋不合格段＋回頭路 pairs＋未達標準則＋黑名單＋用戶鎖定點＋日照窗口＋步速設定。
+- **`feedLeaderResult`**：每次 route:result 自動回灌真實數字入對話。`pushLeaderUser` 合併連續 user turn，保持 user／model 交替（唔整壞 Gemini contents 協議）。
+- **`openLeaderChat`**：有歷史就延續，唔再抹；用完整 digest。
+- **`autoLeaderOnFailure`**（埋 3.24 第 5 項缺口）：不合格／refine 收斂唔到 → 自動開一個 `verdict=clarify` turn，叫領隊用人話解釋卡喺邊（引用真實數字）＋俾 2–4 個具體選項。`leaderAutoTried` 每 run 只觸發一次。
+
+### 驗證（首次有真正 runtime 測試，唔再只係字串斷言）
+- `scripts/canvas_runtime.test.mjs`：jsdom **真正執行 inline script**，填表→生成→確認→餵 route:result，斷言 panel 真係顯示、SVG 真係畫到（含每日分帶）、路程表真係有時鐘時間、route:error 唔留 spinner＋有截圖請求、不合格都有剖面／路程表／圖、舊 bridge 唔爆、步速夾值、引擎隱藏但仍在 DOM、digest 齊全＋交替協議冇壞。
+- `scripts/canvas_output.test.mjs`：**parity** — Canvas 步速公式 vs DTR `naismithMinutes`；Canvas 路程表 vs MCP `buildDaySchedule`（deepEqual）；clamp；剖面統計；digest 內容；接線；settleRun 八路徑。
+- `scripts/bridge_embed.test.mjs` +6：profile 內容／單調／600 上限；冇帶 naismith＝48 分（同之前一致）；帶覆寫＝40 分而距離／爬升不變；非法值夾安全；per-request 唔污染下一次。
+- **BUILD_OK；122/122；slim 17/17**；canvas inline `node --check` OK。
