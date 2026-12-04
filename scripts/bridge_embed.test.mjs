@@ -290,3 +290,103 @@ test('Phase 3.18 route:options 並行：多個候選全部返（唔 sequential �
   assert.equal(res.msg.options.length, 5, '5 個候選要全部計返（並行）');
   utils.unmount();
 });
+
+// ═══════════════ Phase 3.25：additive 接駁（profile 輸出＋naismith 輸入） ═══════════════
+// 核心保證：冇帶 naismith 時，所有數字同 1.0.0 完全一致；DTR app state／UI 不受覆寫影響。
+
+test('Phase 3.25 profile：route:result 帶海拔剖面（DTR 原生同一份數據），標 day／legIndex', async () => {
+  const { sent, incoming, flush, utils } = setup();
+  await act(async () => {});
+  await act(async () => { incoming(msg('canvas:init', {}, 'i-p')); });
+  await act(async () => { incoming(msg('route:plan', { plan: plan() }, 'req-p')); });
+  await flush();
+  const r = lastOfType(sent, 'route:result').msg.result;
+  assert.ok(Array.isArray(r.profile) && r.profile.length >= 2, '要有剖面點');
+  assert.ok(r.profile.every(p => Number.isFinite(p.distanceM) && Number.isFinite(p.elevationM) && Number.isFinite(p.day) && Number.isFinite(p.legIndex)), '每點欄位齊全');
+  // mock 每 leg 1km：0→10m、1km→30m；兩 leg 共 3 個唯一里程點
+  assert.equal(r.profile[0].distanceM, 0);
+  assert.equal(r.profile[0].elevationM, 10);
+  assert.equal(r.profile.at(-1).distanceM, 2000);
+  assert.equal(r.profile.at(-1).elevationM, 30);
+  assert.equal(r.profile.at(-1).legIndex, 1, '最後一點屬第 2 段');
+  assert.ok(r.profile.every((p, i) => i === 0 || p.distanceM >= r.profile[i - 1].distanceM), '里程必須單調遞增');
+  utils.unmount();
+});
+
+test('Phase 3.25 profile：取樣上限 600 點（訊息體積防護）', async () => {
+  const { sent, incoming, flush, utils } = setup();
+  await act(async () => {});
+  await act(async () => { incoming(msg('canvas:init', {}, 'i-cap')); });
+  // 造一條 5000 點嘅 leg → 取樣後必須 ≤600
+  const many = [];
+  for (let i = 0; i < 5000; i++) many.push({ lat: 22.4 + i * 1e-5, lng: 114.3, elevation: 10 + (i % 50), distanceFromStart: i * 0.001 });
+  const deps = { planRoute: async () => ({ segments: [{ id: 's', points: many, mode: 'auto', distance: 4.999, ascent: 100, descent: 100 }], legMeta: [{ snapped: true, snappedLegs: 1, totalLegs: 1 }] }), naismith: NAISMITH, appVersion: 't' };
+  dom.window.__DTR_EMBED__ = { parentOrigin: ORIGIN };
+  function H() { useEmbedBridge(deps); return null; }
+  const u2 = render(React.createElement(H));
+  await act(async () => { incoming(msg('canvas:init', {}, 'i-cap2')); });
+  await act(async () => { incoming(msg('route:plan', { plan: plan() }, 'req-cap')); });
+  await flush();
+  const r = lastOfType(sent, 'route:result').msg.result;
+  assert.ok(r.profile.length <= 600, '唔可以超過 600 點，實際 ' + r.profile.length);
+  assert.equal(r.profile[0].distanceM, 0, '首點必保留');
+  u2.unmount(); utils.unmount();
+});
+
+test('Phase 3.25 naismith：冇帶 → 用 DTR 預設，數字同之前完全一致', async () => {
+  const { sent, incoming, flush, utils } = setup();
+  await act(async () => {});
+  await act(async () => { incoming(msg('canvas:init', {}, 'i-d')); });
+  await act(async () => { incoming(msg('route:plan', { plan: plan() }, 'req-d')); });
+  await flush();
+  const r = lastOfType(sent, 'route:result').msg.result;
+  assert.deepEqual(r.naismith, NAISMITH);
+  // 2km / 3.5kmh = 34.2857min；爬升 40m → (40/20)*7 = 14min；合共 48.2857 → 48
+  assert.equal(r.total.estimatedMovingMinutes, 48);
+  utils.unmount();
+});
+
+test('Phase 3.25 naismith：帶覆寫 → 時間按用戶步速計（DTR 自己計，唔係插件算）', async () => {
+  const { sent, incoming, flush, utils } = setup();
+  await act(async () => {});
+  await act(async () => { incoming(msg('canvas:init', {}, 'i-n')); });
+  const ns = { baseSpeedKmh: 4, ascentPer20m: 5, descentPer20m: 1 };
+  await act(async () => { incoming(msg('route:plan', { plan: plan(), naismith: ns }, 'req-n')); });
+  await flush();
+  const r = lastOfType(sent, 'route:result').msg.result;
+  assert.deepEqual(r.naismith, ns);
+  // 2km / 4kmh = 30min；爬升 40m → (40/20)*5 = 10min；合共 40
+  assert.equal(r.total.estimatedMovingMinutes, 40);
+  // 距離／爬升唔受步速影響（仍然係 DTR 真實數字）
+  assert.equal(r.total.distanceM, 2000);
+  assert.equal(r.total.ascentM, 40);
+  utils.unmount();
+});
+
+test('Phase 3.25 naismith：非法／越界值夾到安全範圍，唔會出 NaN 或除零', async () => {
+  const { sent, incoming, flush, utils } = setup();
+  await act(async () => {});
+  await act(async () => { incoming(msg('canvas:init', {}, 'i-bad')); });
+  await act(async () => { incoming(msg('route:plan', { plan: plan(), naismith: { baseSpeedKmh: 0, ascentPer20m: -5, descentPer20m: 'x' } }, 'req-bad')); });
+  await flush();
+  const r = lastOfType(sent, 'route:result').msg.result;
+  assert.equal(r.naismith.baseSpeedKmh, 0.5, '0 要夾到下限 0.5（唔可以除零）');
+  assert.equal(r.naismith.ascentPer20m, 0, '負數夾到 0');
+  assert.equal(r.naismith.descentPer20m, NAISMITH.descentPer20m, '非數字 → 用預設');
+  assert.ok(Number.isFinite(r.total.estimatedMovingMinutes), '時間必須係有限數');
+  utils.unmount();
+});
+
+test('Phase 3.25 naismith：覆寫唔會污染下一次冇帶覆寫嘅請求（per-request scope）', async () => {
+  const { sent, incoming, flush, utils } = setup();
+  await act(async () => {});
+  await act(async () => { incoming(msg('canvas:init', {}, 'i-s')); });
+  await act(async () => { incoming(msg('route:plan', { plan: plan(), naismith: { baseSpeedKmh: 10 } }, 'req-s1')); });
+  await flush();
+  await act(async () => { incoming(msg('route:plan', { plan: plan() }, 'req-s2')); });
+  await flush();
+  const r2 = sent.filter(s => s.msg.type === 'route:result').at(-1).msg.result;
+  assert.deepEqual(r2.naismith, NAISMITH, '第二次冇帶覆寫 → 必須回到 DTR 預設');
+  assert.equal(r2.total.estimatedMovingMinutes, 48);
+  utils.unmount();
+});

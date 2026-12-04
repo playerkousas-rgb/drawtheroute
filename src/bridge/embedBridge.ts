@@ -17,11 +17,29 @@ import { LatLng, NaismithSettings } from '../types';
 import { analyzeRoute, naismithMinutes } from '../services/routeAnalysis';
 import { daylightWindow, hhmm } from '../services/daylight';
 import {
-  CHANNEL, PROTOCOL_VERSION, BRIDGE_VERSION, LIMITS, ERROR_CODES,
+  CHANNEL, PROTOCOL_VERSION, BRIDGE_VERSION, LIMITS, ERROR_CODES, NAISMITH_BOUNDS,
   parseEnvelope, validatePlan, isAllowedParentOrigin,
   NormalizedPlan, RouteResult, LegResult, DayResult, BridgeWarning, CriterionResult, ErrorCode,
-  DetourBaseLeg, DetourCandidate, DetourOption,
+  DetourBaseLeg, DetourCandidate, DetourOption, ProfilePoint, NaismithOverride,
 } from './contract';
+
+/** Phase 3.25：解析可選 Naismith 覆寫。
+ *  冇傳／唔係物件 → null（用 DTR 預設，行為同 1.0.0 一致）。
+ *  有傳但數值非法／越界 → 夾到合法範圍；非數字欄位忽略。永遠唔會令時間變 NaN。 */
+export function parseNaismithOverride(raw: unknown, base: NaismithSettings): NaismithSettings | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const o = raw as NaismithOverride;
+  const clamp = (v: unknown, key: keyof typeof NAISMITH_BOUNDS, fallback: number): number => {
+    if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
+    const b = NAISMITH_BOUNDS[key];
+    return Math.min(b.max, Math.max(b.min, v));
+  };
+  return {
+    baseSpeedKmh: clamp(o.baseSpeedKmh, 'baseSpeedKmh', base.baseSpeedKmh),
+    ascentPer20m: clamp(o.ascentPer20m, 'ascentPer20m', base.ascentPer20m),
+    descentPer20m: clamp(o.descentPer20m, 'descentPer20m', base.descentPer20m),
+  };
+}
 
 export interface EmbedConfig { parentOrigin: string; }
 
@@ -75,9 +93,12 @@ export function useEmbedBridge(deps: BridgeDeps): void {
 
     const clearTimer = () => { if (timeoutTimer !== null) { clearTimeout(timeoutTimer); timeoutTimer = null; } };
 
-    const buildResult = (plan: NormalizedPlan, segments: import('../types').RouteSegment[], legMeta: Array<{ snapped: boolean }>): RouteResult => {
-      const { naismith, appVersion } = depsRef.current;
-      const { stats, analyzedSegments } = analyzeRoute(segments, naismith);
+    const buildResult = (plan: NormalizedPlan, segments: import('../types').RouteSegment[], legMeta: Array<{ snapped: boolean }>, naismithOverride?: NaismithSettings | null): RouteResult => {
+      const { appVersion } = depsRef.current;
+      // Phase 3.25：per-request 覆寫只影響呢個回應；depsRef（DTR app state／UI）完全不動。
+      const naismith = naismithOverride ?? depsRef.current.naismith;
+      // Phase 3.25：elevationProfile 之前計完即棄；而家攞埋出嚟做剖面輸出（純增量）。
+      const { stats, analyzedSegments, elevationProfile } = analyzeRoute(segments, naismith);
       const warnings: BridgeWarning[] = [];
       const legs: LegResult[] = [];
       const dayMap = new Map<number, DayResult>();
@@ -170,15 +191,53 @@ export function useEmbedBridge(deps: BridgeDeps): void {
         warnings.push({ code: 'HUMAN_REVIEW_REQUIRED', message: '有 fallback 路段；整體結果只係候選預覽，必須人手核實，不可宣稱為安全／已批准。' });
       }
 
+      // ── Phase 3.25（additive）：海拔剖面輸出 ──────────────────────────────
+      //  用 DTR 自己嘅 elevationProfile（＝原生 ElevationChart 同一份數據），取樣上限 600 點。
+      //  每點標 day／legIndex，令插件可以畫每日分界＋營地標記，唔使再自己估。
+      const legEndsKm: number[] = [];
+      let cumKm = 0;
+      for (let i = 0; i < analyzedSegments.length; i++) { cumKm += analyzedSegments[i].distance; legEndsKm.push(cumKm); }
+      const legAtKm = (km: number): number => {
+        for (let i = 0; i < legEndsKm.length; i++) if (km <= legEndsKm[i] + 1e-9) return i;
+        return Math.max(0, legEndsKm.length - 1);
+      };
+      let profile: ProfilePoint[] = [];
+      if (elevationProfile.length) {
+        const cap = LIMITS.MAX_PROFILE_POINTS;
+        const stride = Math.max(1, Math.ceil(elevationProfile.length / cap));
+        const picked = new Set<number>([0, elevationProfile.length - 1]);
+        for (let i = 0; i < elevationProfile.length; i += stride) picked.add(i);
+        // 每段邊界一定保留 → 每日起訖／營地位置準確
+        for (const endKm of legEndsKm) {
+          let best = 0, bestD = Infinity;
+          for (let i = 0; i < elevationProfile.length; i++) {
+            const d = Math.abs(elevationProfile[i].distance - endKm);
+            if (d < bestD) { bestD = d; best = i; }
+          }
+          picked.add(best);
+        }
+        profile = [...picked].sort((a, b) => a - b).map(i => {
+          const p = elevationProfile[i];
+          const li = legAtKm(p.distance);
+          return {
+            distanceM: Math.round(p.distance * 1000),
+            elevationM: Math.round(p.elevation),
+            day: plan.legDays[li] ?? 1,
+            legIndex: li,
+          };
+        });
+      }
+
       return {
         source: 'drawtheroute', engineVersion: appVersion, bridgeVersion: BRIDGE_VERSION,
         computedAt: new Date().toISOString(),
         total: { distanceM: totalDistanceM, ascentM: stats.totalAscent, descentM: stats.totalDescent, estimatedMovingMinutes: Math.round(stats.estimatedTime) },
         days, legs, warnings, criteria, fallbackUsed, humanReviewRequired: true,
+        profile, naismith,
       };
     };
 
-    const handlePlan = async (requestId: string | undefined, planRaw: unknown) => {
+    const handlePlan = async (requestId: string | undefined, planRaw: unknown, naismithRaw?: unknown) => {
       if (!handshakeDone) { sendError(requestId, ERROR_CODES.NOT_READY, '未完成 canvas:init 握手。', false); return; }
       if (!requestId || requestId.length > LIMITS.MAX_REQUEST_ID_LEN) { sendError(requestId, ERROR_CODES.BAD_MESSAGE, 'requestId 無效。', false); return; }
       if (processed.has(requestId)) { sendError(requestId, ERROR_CODES.DUPLICATE, 'requestId 重複。', false); return; }
@@ -198,7 +257,8 @@ export function useEmbedBridge(deps: BridgeDeps): void {
         const points = v.plan.points.map(p => ({ lat: p.lat, lng: p.lon, label: p.label }));
         const { segments, legMeta } = await depsRef.current.planRoute(points);
         if (cancelled || currentRequestId !== requestId) return;   // 已取消／逾時 → 唔回舊結果
-        const result = buildResult(v.plan, segments, legMeta);
+        const override = parseNaismithOverride(naismithRaw, depsRef.current.naismith);
+        const result = buildResult(v.plan, segments, legMeta, override);
         send('route:result', { result }, requestId);
       } catch (e) {
         if (cancelled || currentRequestId !== requestId) return;
@@ -241,7 +301,9 @@ export function useEmbedBridge(deps: BridgeDeps): void {
                 { lat: bl.to.lat, lng: bl.to.lon, label: bl.to.label },
               ];
               const { segments, legMeta } = await depsRef.current.planRoute(pts);
-              const { stats } = analyzeRoute(segments, depsRef.current.naismith);
+              // Phase 3.25：繞路候選嘅時間都用同一份（可選覆寫）設定，同主結果一致。
+              const optNs = parseNaismithOverride(payload.naismith, depsRef.current.naismith) ?? depsRef.current.naismith;
+              const { stats } = analyzeRoute(segments, optNs);
               const snapped = legMeta.every(m => !!m && m.snapped);
               const addKm = (stats.totalDistance * 1000 - bl.distanceM) / 1000;
               const addAscentM = Math.round(stats.totalAscent - (bl.ascentM || 0));
@@ -274,7 +336,9 @@ export function useEmbedBridge(deps: BridgeDeps): void {
       }
       if (env.type === 'route:plan') {
         const planRaw = (e.data as Record<string, unknown>).plan;
-        void handlePlan(env.requestId, planRaw);
+        // Phase 3.25（additive）：可選 naismith；冇帶 → undefined → 用 DTR 預設，行為不變。
+        const naismithRaw = (e.data as Record<string, unknown>).naismith;
+        void handlePlan(env.requestId, planRaw, naismithRaw);
         return;
       }
       if (env.type === 'route:options') {

@@ -8,7 +8,9 @@
 
 export const CHANNEL = 'scout.drawtheroute';
 export const PROTOCOL_VERSION = 1;
-export const BRIDGE_VERSION = '1.0.0';
+/** 1.1.0（Phase 3.25）：純增量——route:result 多可選 profile；route:plan 收可選 naismith。
+ *  冇傳 naismith／舊 client 讀唔到 profile 時，行為同 1.0.0 完全一致。 */
+export const BRIDGE_VERSION = '1.1.0';
 
 /** 資源限制（計劃 §6.6 DoS 防護） */
 export const LIMITS = {
@@ -19,6 +21,14 @@ export const LIMITS = {
   HANDSHAKE_TIMEOUT_MS: 30000,
   MAX_CONCURRENT: 1,         // 單一同時 route request
   MAX_OPTION_CANDIDATES: 12, // route:options 每次最多計幾多個繞路候選（DoS 防護）
+  MAX_PROFILE_POINTS: 600,   // Phase 3.25：route:result.profile 取樣上限（訊息體積防護）
+} as const;
+
+/** Phase 3.25：Naismith 覆寫嘅合法範圍（防止 0／負數／極端值令時間變成 nonsense）。 */
+export const NAISMITH_BOUNDS = {
+  baseSpeedKmh: { min: 0.5, max: 12 },
+  ascentPer20m: { min: 0, max: 60 },
+  descentPer20m: { min: 0, max: 60 },
 } as const;
 
 /** 穩定 error code */
@@ -275,6 +285,25 @@ export interface DetourOption {
   addKm: number; addAscentM: number; snapped: boolean;
 }
 
+/** Phase 3.25：橫切面（海拔剖面）取樣點。
+ *  數據來源＝DTR 自己嘅 analyzeSegments() elevationProfile（BRouter ele／SRTM30m），
+ *  即係 DTR 原生 ElevationChart 用嘅同一份嘢——唔係第二個來源，唔會 drift。 */
+export interface ProfilePoint {
+  distanceM: number;
+  elevationM: number;
+  day: number;
+  legIndex: number;
+}
+
+/** Phase 3.25：可選 Naismith 覆寫（route:plan 帶入）。
+ *  全部欄位可選；冇傳＝用 DTR 預設（3.5 km/h／上升20m 7分／下降20m 2分），行為不變。
+ *  ★ 只作用於呢次 bridge 回應；唔會改 DTR app 自身 state／UI。 */
+export interface NaismithOverride {
+  baseSpeedKmh?: number;
+  ascentPer20m?: number;
+  descentPer20m?: number;
+}
+
 export interface RouteResult {
   source: 'drawtheroute';
   engineVersion: string;
@@ -287,4 +316,8 @@ export interface RouteResult {
   criteria: CriterionResult[];
   fallbackUsed: boolean;
   humanReviewRequired: true;
+  /** Phase 3.25（additive）：海拔剖面取樣，最多 LIMITS.MAX_PROFILE_POINTS 點。舊 client 可忽略。 */
+  profile?: ProfilePoint[];
+  /** Phase 3.25（additive）：今次計算實際用嘅 Naismith 設定（方便插件如實顯示）。 */
+  naismith?: { baseSpeedKmh: number; ascentPer20m: number; descentPer20m: number };
 }
